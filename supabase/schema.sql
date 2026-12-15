@@ -21,6 +21,11 @@ create table if not exists private.orbit_allowed_emails (
 );
 revoke all on private.orbit_allowed_emails from public, anon, authenticated;
 
+-- The administrator account is allowed to sign up and manage partner access.
+insert into private.orbit_allowed_emails (email, role)
+values ('samuelt5387@gmail.com', 'admin')
+on conflict (email) do update set role = excluded.role;
+
 create or replace function private.orbit_is_admin()
 returns boolean
 language sql stable security definer

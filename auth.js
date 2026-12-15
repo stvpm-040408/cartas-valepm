@@ -1,7 +1,7 @@
 /* Shared accounts and letters for Orbita de amor. */
 (() => {
-  const PROJECT_URL = 'https://rakwpogivybyfonilfdv.supabase.co';
-  const PUBLISHABLE_KEY = 'sb_publishable_6rK6mQUBcZMXRVR-JOZG6g_8GGRHRKM';
+  const PROJECT_URL = 'https://fzfqsxryczvvvjkdqxdn.supabase.co';
+  const PUBLISHABLE_KEY = 'sb_publishable_Tkpa7az8S1zl0wkfEEFwZA_XptxOR6n';
   const client = window.supabase.createClient(PROJECT_URL, PUBLISHABLE_KEY);
   const $ = (id) => document.getElementById(id);
   let user = null;
