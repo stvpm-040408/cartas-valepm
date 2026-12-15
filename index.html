@@ -35,6 +35,15 @@
     .modal-backdrop{position:absolute;z-index:70;inset:0;display:grid;place-items:center;padding:18px;background:#03060bd9;backdrop-filter:blur(12px)}.modal{width:min(620px,100%);max-height:min(85dvh,780px);overflow:auto;padding:26px;border:1px solid #ffffff2b;border-radius:22px;background:linear-gradient(150deg,#141d2b,#090e18);box-shadow:0 28px 100px #000b}.modal-top{display:flex;justify-content:space-between;align-items:center;gap:12px}.modal-kicker{color:var(--gold);font:9px 'DM Mono',monospace;letter-spacing:.17em;text-transform:uppercase}.modal h2{margin:9px 0 8px;font-size:30px;letter-spacing:-.05em}.modal p{color:#b8c1ce;font-size:12px;line-height:1.7}.preview-card{margin-top:16px;padding:18px;border:1px solid #ffffff20;border-radius:15px;background:#080e19}.preview-card h3{margin:4px 0 8px}.preview-list{display:grid;gap:8px;margin:14px 0}.preview-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid #ffffff13;border-radius:10px;background:#ffffff04;color:#dce3eb;font-size:11px}.preview-row small{color:#aab6c5;font:9px 'DM Mono',monospace}.preview-columns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}.preview-columns section{padding:14px;border:1px solid #ffffff17;border-radius:12px}.preview-columns h4{margin:0 0 7px;color:#f0d3a5;font-size:11px}.preview-columns p{margin:0;font-size:10px}.auth-gate{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:22px;background:linear-gradient(180deg,#050811ab,#050811ed),url('saturn-space.png') center 63%/cover}.auth-card{width:min(460px,100%);padding:34px;border:1px solid #ffffff29;border-radius:22px;background:#0a101be9;box-shadow:0 28px 100px #000b;backdrop-filter:blur(16px)}.auth-kicker{color:var(--gold);font:9px 'DM Mono',monospace;letter-spacing:.17em;text-transform:uppercase}.auth-card h1{margin:13px 0 8px;font-size:32px;letter-spacing:-.05em}.auth-card p{margin:0 0 20px;color:#b6c0ce;font-size:12px;line-height:1.7}.auth-card input{width:100%;margin:6px 0;padding:12px;border:1px solid #ffffff25;border-radius:9px;background:#070c14;color:var(--ink);font-size:12px}.auth-actions{display:grid;gap:8px;margin-top:11px}.auth-link{min-height:44px;border:1px solid #edc98f68;border-radius:10px;background:linear-gradient(135deg,#efd3a4,#c99d76);color:#171920;font-size:11px;font-weight:800}.auth-link-secondary{border-color:#ffffff24;background:#ffffff08;color:#dce3ec}.auth-link:focus-visible,.primary-button:focus-visible,.quiet-button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.auth-message{min-height:18px;margin-top:10px;color:#bce1c3;font:10px 'DM Mono',monospace;line-height:1.5}.auth-message.error{color:#ffaaa2}
     @media(max-width:760px){.topbar{padding:12px}.brand-mark{width:33px;height:33px}.brand-copy{font-size:8px}.brand-copy small{font-size:7px}.top-actions{gap:6px}.counter{padding:8px;font-size:8px}.account-email{display:none}.role-chip{display:none}.quiet-button,.primary-button{padding:9px 11px;font-size:10px}.scene-controls{right:12px;bottom:16px}.scene-controls button{width:38px;height:38px}.drag-hint{left:13px;bottom:21px;font-size:7px;max-width:120px;line-height:1.5}.live-status{bottom:21px;font-size:7px}.drawer{top:68px;right:8px;bottom:8px;width:min(390px,calc(100vw - 16px))}.drawer-body{padding:17px}.detail-title{font-size:25px}.preview-columns{grid-template-columns:1fr}.auth-card{padding:25px}.celestial-name{font-size:8px;max-width:96px}.celestial-card{gap:6px;padding:6px}.counter .count-word{display:none}.saturn-system{transform:translate(-50%,-50%) translate3d(var(--planet-x,0px),var(--planet-y,0px),0) scale(.68)}.orbit-track.one{width:630px;height:390px}.orbit-track.two{width:900px;height:560px}.orbit-track.three{width:1160px;height:700px}.saturn-caption{top:calc(50% + 140px)}}
     @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+    /* Use the original photographic Saturn scene; it stays clear while the sky is moved by dragging. */
+    .app{background:#050812}
+    .sky{background:#050812}
+    .pan-layer{inset:-3%;left:auto;top:auto;width:auto;height:auto;transform:translate3d(0,0,0);perspective:none;overflow:visible}
+    .space-image{background:linear-gradient(180deg,#03071138,#03071108 46%,#03071134),url('saturn-space.png') center 55%/cover no-repeat;}
+    .space-dust,.glow,.orbit-track,.saturn-caption{display:none!important}
+    .saturn-system{left:50%;top:55%;width:min(46vw,520px);height:min(42vh,380px);transform:translate(-50%,-50%);transform-style:flat;z-index:4;filter:none;background:transparent}
+    .saturn-system>*{display:none!important}
+    @media(max-width:760px){.saturn-system{width:88vw;height:42vh;top:55%}}
   </style>
 </head>
 <body>
@@ -43,7 +52,7 @@
       <div class="pan-layer" id="panLayer">
         <div class="space-image"></div><div class="space-dust"></div><div class="glow one"></div><div class="glow two"></div>
         <div class="orbit-track one"></div><div class="orbit-track two"></div><div class="orbit-track three"></div>
-        <div class="saturn-system" id="saturnSystem" role="img" aria-label="Saturno 3D, arrástralo para moverlo y girarlo" title="Arrastra Saturno para moverlo y girarlo">
+        <div class="saturn-system" id="saturnSystem" role="img" aria-label="Saturno; arrástralo para desplazar el cielo" title="Arrastra Saturno para desplazar el cielo">
           <div class="saturn-tilt" id="saturnTilt"><div class="saturn-ring saturn-ring-back"></div><div class="saturn-globe" id="saturnGlobe"></div><div class="saturn-ring saturn-ring-front"></div></div>
         </div><div class="saturn-caption">SATURNO · ARRASTRA PARA EXPLORAR</div>
         <div class="celestial-layer" id="moons"></div>
@@ -59,7 +68,7 @@
         <div class="account"><span class="account-email" id="signedEmail"></span><button class="icon-button" id="signOut" type="button" title="Salir" aria-label="Cerrar sesión">↗</button></div>
       </div>
     </header>
-    <div class="drag-hint">PLANETA: ARRASTRA PARA MOVER Y GIRAR · ESPACIO: EXPLORAR</div>
+    <div class="drag-hint">ARRASTRA SATURNO O EL CIELO PARA DESPLAZARTE</div>
     <div class="live-status" id="local">CONECTANDO CON LA ÓRBITA</div>
     <div class="scene-controls" aria-label="Controles del universo">
       <button id="zoomIn" type="button" aria-label="Acercar">＋</button>
@@ -129,10 +138,10 @@
       position();store()
     }
     function position(){
-      const layer=$('panLayer'),cx=layer.clientWidth/2,cy=layer.clientHeight/2;
-      nodes.forEach((n,i)=>{const ring=Math.floor(i/16),slot=i%16,angle=slot*2.399963+ring*.31;const radius=360+ring*145;const x=cx+Math.cos(angle)*radius,y=cy+Math.sin(angle)*radius*.58;n.style.left=x+'px';n.style.top=y+'px';n.style.zIndex=String(5+Math.round(Math.sin(angle)*10));n.style.setProperty('--size',String(i===selected?25:16+(i%3)*3)+'px')})
+      const layer=$('panLayer'),cx=layer.clientWidth/2,cy=layer.clientHeight*.58;
+      nodes.forEach((n,i)=>{const ring=Math.floor(i/16),slot=i%16,angle=slot*2.399963+ring*.31;const base=Math.min(layer.clientWidth*.31,layer.clientHeight*.45),radius=base+ring*Math.max(105,base*.58);const x=cx+Math.cos(angle)*radius,y=cy+Math.sin(angle)*radius*.58;n.style.left=x+'px';n.style.top=y+'px';n.style.zIndex=String(5+Math.round(Math.sin(angle)*10));n.style.setProperty('--size',String(i===selected?25:16+(i%3)*3)+'px')})
     }
-    function applyTransform(){ $('panLayer').style.transform=`translate3d(calc(-50% + ${panX}px),calc(-50% + ${panY}px),0) scale(${zoom})` }
+    function applyTransform(){ $('panLayer').style.transform=`translate3d(${panX}px,${panY}px,0) scale(${zoom})` }
     function closeDrawer(){ $('cardPanel').classList.remove('open') }
     function openComposer(isNew){
       if(isNew){selected=-1;$('name').value='';$('note').value='';$('tag').value='';$('color').value='#d9b38c';$('bodyType').value='moon';$('cardImage').value='';$('imagePreview').hidden=true;$('cardArtwork').hidden=true;document.querySelectorAll('.type-choice').forEach(b=>b.classList.toggle('active',b.dataset.bodyType==='moon'));}
@@ -146,9 +155,9 @@
     $('closePreview').addEventListener('click',()=>{$('partnerModal').hidden=true});$('closePreviewAction').addEventListener('click',()=>{$('partnerModal').hidden=true});
     $('partnerModal').addEventListener('click',e=>{if(e.target===$('partnerModal'))$('partnerModal').hidden=true});
     document.querySelectorAll('.type-choice').forEach(b=>b.addEventListener('click',()=>{ $('bodyType').value=b.dataset.bodyType;document.querySelectorAll('.type-choice').forEach(x=>x.classList.toggle('active',x===b)) }));
-    $('zoomIn').addEventListener('click',()=>{zoom=Math.min(2,zoom+.15);applyTransform()});$('zoomOut').addEventListener('click',()=>{zoom=Math.max(.45,zoom-.15);applyTransform()});$('recenter').addEventListener('click',()=>{panX=0;panY=0;zoom=1;$('saturnSystem').style.setProperty('--planet-x','0px');$('saturnSystem').style.setProperty('--planet-y','0px');$('saturnTilt').style.setProperty('--rot-y','0deg');$('saturnTilt').style.setProperty('--rot-x','0deg');applyTransform()});
-    $('saturnSystem').addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();drag={type:'planet',x:e.clientX,y:e.clientY,planetX:parseFloat(getComputedStyle($('saturnSystem')).getPropertyValue('--planet-x'))||0,planetY:parseFloat(getComputedStyle($('saturnSystem')).getPropertyValue('--planet-y'))||0,rotY:parseFloat(getComputedStyle($('saturnTilt')).getPropertyValue('--rot-y'))||0,rotX:parseFloat(getComputedStyle($('saturnTilt')).getPropertyValue('--rot-x'))||0};$('saturnSystem').classList.add('dragging');$('saturnSystem').setPointerCapture(e.pointerId)});
-    $('saturnSystem').addEventListener('pointermove',e=>{if(!drag||drag.type!=='planet')return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;$('saturnSystem').style.setProperty('--planet-x',`${drag.planetX+dx*.42}px`);$('saturnSystem').style.setProperty('--planet-y',`${drag.planetY+dy*.42}px`);$('saturnTilt').style.setProperty('--rot-y',`${drag.rotY+dx*.48}deg`);$('saturnTilt').style.setProperty('--rot-x',`${drag.rotX-dy*.18}deg`)});
+    $('zoomIn').addEventListener('click',()=>{zoom=Math.min(2,zoom+.15);applyTransform()});$('zoomOut').addEventListener('click',()=>{zoom=Math.max(.45,zoom-.15);applyTransform()});$('recenter').addEventListener('click',()=>{panX=0;panY=0;zoom=1;applyTransform()});
+    $('saturnSystem').addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();drag={type:'planet',x:e.clientX,y:e.clientY,panX,panY};$('saturnSystem').classList.add('dragging');$('saturnSystem').setPointerCapture(e.pointerId)});
+    $('saturnSystem').addEventListener('pointermove',e=>{if(!drag||drag.type!=='planet')return;panX=drag.panX+e.clientX-drag.x;panY=drag.panY+e.clientY-drag.y;applyTransform()});
     $('saturnSystem').addEventListener('pointerup',()=>{drag=null;$('saturnSystem').classList.remove('dragging')});$('saturnSystem').addEventListener('pointercancel',()=>{drag=null;$('saturnSystem').classList.remove('dragging')});
     $('scene').addEventListener('pointerdown',e=>{if(e.target.closest('button')||e.target.closest('.drawer')||e.target.closest('.saturn-system'))return;drag={type:'space',x:e.clientX-panX,y:e.clientY-panY};$('scene').classList.add('dragging');$('scene').setPointerCapture(e.pointerId)});
     $('scene').addEventListener('pointermove',e=>{if(!drag||drag.type!=='space')return;panX=e.clientX-drag.x;panY=e.clientY-drag.y;applyTransform()});
@@ -158,6 +167,6 @@
     show(0);
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=orbit-3d-release-3"></script>
+  <script src="auth.js?v=realistic-restored-4"></script>
 </body>
 </html>
