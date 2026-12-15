@@ -37,6 +37,12 @@ function startSaturn() {
   const RING_IN = R * 1.11;
   const RING_OUT = R * 2.33;
   const SUN_DIR = new THREE.Vector3(0.62, 0.44, 0.82).normalize();
+  // La luz acompaña a la cámara alrededor del eje vertical: Saturno siempre se ve iluminado
+  // con el mismo ángulo elegante, mires desde donde mires.
+  const DEFAULT_THETA = -0.38;
+  const SUN_THETA_OFFSET = Math.atan2(SUN_DIR.x, SUN_DIR.z) - DEFAULT_THETA;
+  const SUN_HORIZ = Math.hypot(SUN_DIR.x, SUN_DIR.z);
+  const sunDir = SUN_DIR.clone();
   const reduceMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 
   const state = {
@@ -93,6 +99,9 @@ function startSaturn() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.5, 7000);
   const smallScreen = Math.min(screen.width, screen.height) < 700;
+  let composer = null; // postproceso (resplandor), se activa cuando carga
+  let bloomPass = null;
+  let bloomAllowed = !smallScreen || (window.devicePixelRatio || 1) <= 3;
 
   /* ---------- Shaders compartidos ---------- */
   const NOISE_GLSL = /* glsl */ `
@@ -171,8 +180,8 @@ function startSaturn() {
       col=mix(col,vec3(0.97,0.91,0.74),eq*0.42);
       float southTint=smoothstep(0.1,0.6,-lat)*0.25;
       col=mix(col,col*vec3(0.92,0.86,0.80),southTint);
-      float pole=smoothstep(0.80,0.97,abs(lat));
-      col=mix(col,vec3(0.56,0.61,0.67),pole*0.68);
+      float pole=smoothstep(0.87,0.985,abs(lat));
+      col=mix(col,vec3(0.60,0.63,0.66),pole*0.5);
       float storms=fbm(vec3(p.x*10.0,p.y*64.0,p.z*10.0));
       col*=0.93+0.09*storms;
       float spot=smoothstep(0.72,0.95,snoise(p*3.0+vec3(5.0)))*smoothstep(0.35,0.2,abs(lat-0.42));
@@ -569,7 +578,7 @@ function startSaturn() {
   atmosphere.scale.y = OBLATE;
   system.add(atmosphere);
 
-  const planetGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd9a8, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const planetGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd9a8, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false }));
   planetGlow.scale.setScalar(R * 6.5);
   planetGlow.renderOrder = -5;
   system.add(planetGlow);
@@ -715,6 +724,7 @@ function startSaturn() {
     }
     body.line.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.55));
     body.selected = !!item.selected;
+    body.nameLength = String(item.name || '').length;
     if (body.el !== item.el) {
       body.el = item.el;
       body.lastStyle = { transform: '', z: '', hit: '', occluded: null };
@@ -781,7 +791,7 @@ function startSaturn() {
     return clamp(Math.max(halfWidth / (tanHalf * aspect), halfHeight / tanHalf), 50, 420);
   }
   function defaultSpherical() {
-    return new THREE.Spherical(fitDistance(), state.portrait ? 0.98 : 1.2, -0.38);
+    return new THREE.Spherical(fitDistance(), state.portrait ? 0.98 : 1.2, DEFAULT_THETA);
   }
   function currentSpherical() {
     return new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
@@ -790,17 +800,19 @@ function startSaturn() {
     camera.position.setFromSpherical(spherical).add(controls.target);
     camera.lookAt(controls.target);
   }
-  function animateCamera(to, duration) {
+  const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+  const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  function animateCamera(to, duration, ease = easeOut, kind = 'move') {
     const from = currentSpherical();
     let dTheta = to.theta - from.theta;
     dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
-    state.camAnim = { from, to: new THREE.Spherical(to.radius, to.phi, from.theta + dTheta), t: 0, duration };
+    state.camAnim = { from, to: new THREE.Spherical(to.radius, to.phi, from.theta + dTheta), t: 0, duration, ease, kind };
   }
   function stepCamera(dt) {
     const anim = state.camAnim;
     if (!anim) return;
     anim.t = Math.min(1, anim.t + dt / anim.duration);
-    const k = 1 - Math.pow(1 - anim.t, 3);
+    const k = anim.ease(anim.t);
     placeCamera(new THREE.Spherical(
       THREE.MathUtils.lerp(anim.from.radius, anim.to.radius, k),
       THREE.MathUtils.lerp(anim.from.phi, anim.to.phi, k),
@@ -839,7 +851,7 @@ function startSaturn() {
     if (state.showcase && authGate && !authGate.hidden && authCard) {
       // En la pantalla de acceso, Saturno se coloca en el espacio libre junto a la tarjeta.
       const rect = authCard.getBoundingClientRect();
-      if (rect.top > h * 0.3) return [0, clamp(h / 2 - rect.top / 2, 0, h * 0.34)];
+      if (rect.bottom > h * 0.8 && rect.top > h * 0.22) return [0, clamp(h / 2 - rect.top / 2, 0, h * 0.36)];
       if (rect.right < w * 0.55) return [-clamp(rect.right / 2, 0, w * 0.3), 0];
       return [0, 0];
     }
@@ -856,10 +868,15 @@ function startSaturn() {
     state.portrait = w / h < 0.85;
     state.baseFov = state.portrait ? 46 : 38;
     renderer.setSize(w, h, false);
+    if (composer) { composer.setPixelRatio(pixelRatio); composer.setSize(w, h); }
     applyProjection();
     if (wasPortrait !== state.portrait) for (const body of bodies.values()) buildOrbitLine(body);
-    if (!state.interacted) placeCamera(defaultSpherical());
-    else {
+    if (state.camAnim?.kind === 'intro') {
+      const to = defaultSpherical();
+      state.camAnim.to.radius = to.radius;
+      state.camAnim.to.phi = to.phi;
+    } else if (!state.interacted && !state.camAnim) placeCamera(defaultSpherical());
+    else if (!state.camAnim) {
       const current = currentSpherical();
       current.radius = clamp(current.radius, controls.minDistance, controls.maxDistance);
       placeCamera(current);
@@ -868,6 +885,51 @@ function startSaturn() {
   new ResizeObserver(resize).observe(sceneHost);
   resize();
   placeCamera(defaultSpherical());
+
+  // Entrada cinematográfica: la cámara llega desde lejos hasta Saturno.
+  if (!reduceMotionQuery.matches) {
+    const target = defaultSpherical();
+    placeCamera(new THREE.Spherical(target.radius * 2.6, 1.5, target.theta - 1.25));
+    animateCamera(target, 3.6, easeInOut, 'intro');
+  }
+
+  // Gira la cámara para que la luna o estrella elegida quede al frente, a un lado de Saturno.
+  const focusPos = new THREE.Vector3();
+  function focusBody(key) {
+    const body = bodies.get(key);
+    if (!body || state.camAnim?.kind === 'intro') return;
+    body.anchor.getWorldPosition(focusPos);
+    const bodyTheta = Math.atan2(focusPos.x, focusPos.z);
+    const current = currentSpherical();
+    const options = [bodyTheta + 0.78, bodyTheta - 0.78];
+    const delta = (t) => Math.abs(Math.atan2(Math.sin(t - current.theta), Math.cos(t - current.theta)));
+    const theta = state.width >= 900 && state.drawerOpen ? options[0] : (delta(options[0]) <= delta(options[1]) ? options[0] : options[1]);
+    const radius = clamp(current.radius, controls.minDistance, fitDistance() * 1.05);
+    animateCamera(new THREE.Spherical(radius, clamp(current.phi, 0.75, 1.32), theta), 1.25, easeInOut, 'focus');
+  }
+
+  /* ---------- Postproceso: resplandor suave (se carga aparte; si falla, la escena sigue igual) ---------- */
+  async function setupBloom() {
+    try {
+      const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+        import('three/addons/postprocessing/EffectComposer.js'),
+        import('three/addons/postprocessing/RenderPass.js'),
+        import('three/addons/postprocessing/UnrealBloomPass.js'),
+        import('three/addons/postprocessing/OutputPass.js'),
+      ]);
+      const next = new EffectComposer(renderer);
+      next.setPixelRatio(pixelRatio);
+      next.setSize(state.width, state.height);
+      next.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(state.width, state.height), 0.42, 0.55, 0.86);
+      next.addPass(bloomPass);
+      next.addPass(new OutputPass());
+      composer = next;
+    } catch (error) {
+      console.info('[Saturno 3D] Sin resplandor (postproceso no disponible).', error);
+    }
+  }
+  if (bloomAllowed) setupBloom();
 
   /* ---------- Superposición HTML (botones accesibles sobre cada cuerpo) ---------- */
   const worldPos = new THREE.Vector3();
@@ -888,8 +950,43 @@ function startSaturn() {
     return t > 0 && t < distance - radius * 0.4;
   }
 
+  const labelBoxes = [];
+  const visibleBodies = [];
+  function overlaps(a, b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  }
+  // Oculta los nombres que se encimarían (el más cercano a la cámara gana; el elegido siempre se ve).
+  function layoutLabels() {
+    visibleBodies.sort((a, b) => (b.body.selected - a.body.selected) || (a.distance - b.distance));
+    labelBoxes.length = 0;
+    const narrow = state.width < 760;
+    const margin = 8;
+    for (const item of visibleBodies) {
+      // Ancho aproximado de la etiqueta (DM Mono es monoespaciada) para evitar choques y bordes.
+      const labelW = Math.min(narrow ? 104 : 142, (item.body.nameLength || 8) * (narrow ? 5.2 : 6.1) + 18);
+      // Mantener la etiqueta dentro de la pantalla cuando la luna está cerca del borde.
+      const left = item.x - labelW / 2;
+      const lx = Math.round(left < margin ? margin - left : (left + labelW > state.width - margin ? state.width - margin - (left + labelW) : 0));
+      if (item.body.lastStyle.lx !== lx) {
+        item.body.el.style.setProperty('--lx', `${lx}px`);
+        item.body.lastStyle.lx = lx;
+      }
+      const box = { x: left + lx, y: item.y + item.hit / 2 - 6, w: labelW, h: 20 };
+      // Tampoco debe tapar otra luna o estrella.
+      const clash = labelBoxes.some((other) => overlaps(box, other))
+        || visibleBodies.some((other) => other !== item && overlaps(box, other.disc));
+      if (!clash) labelBoxes.push(box);
+      const hide = clash && !item.body.selected;
+      if (item.body.lastStyle.labelHidden !== hide) {
+        item.body.el.toggleAttribute('data-label-hidden', hide);
+        item.body.lastStyle.labelHidden = hide;
+      }
+    }
+  }
+
   function updateOverlay() {
     const { width: w, height: h } = state;
+    visibleBodies.length = 0;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2));
     centerWorld.setFromMatrixPosition(system.matrixWorld);
     for (const body of bodies.values()) {
@@ -913,7 +1010,12 @@ function startSaturn() {
       if (last.z !== z) { el.style.zIndex = z; last.z = z; }
       if (last.hit !== hit) { el.style.setProperty('--hit', `${hit}px`); last.hit = hit; }
       if (last.occluded !== hidden) { el.toggleAttribute('data-occluded', hidden); last.occluded = hidden; }
+      if (!hidden) {
+        const r = Math.max(6, pxRadius * 1.1);
+        visibleBodies.push({ body, x, y, hit, distance, disc: { x: x - r, y: y - r, w: r * 2, h: r * 2 } });
+      }
     }
+    layoutLabels();
   }
 
   // Pausar las órbitas mientras se apunta o se enfoca una carta, para poder tocarla con calma.
@@ -935,7 +1037,7 @@ function startSaturn() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     const reduce = reduceMotionQuery.matches;
-    const targetScale = state.motion && !reduce && !state.hovering ? 1 : 0;
+    const targetScale = state.motion && !reduce && !state.hovering && !state.drawerOpen ? 1 : 0;
     state.timeScale += (targetScale - state.timeScale) * Math.min(1, dt * 4);
     state.simTime += dt * state.timeScale;
     if (!reduce) starUniforms.uTime.value += dt;
@@ -986,20 +1088,27 @@ function startSaturn() {
     camera.updateMatrixWorld();
     system.updateMatrixWorld();
     view.copy(camera.matrixWorldInverse);
-    viewUniforms.uSunV.value.copy(SUN_DIR).transformDirection(view);
+    const camTheta = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+    const sunTheta = camTheta + SUN_THETA_OFFSET;
+    sunDir.set(Math.sin(sunTheta) * SUN_HORIZ, SUN_DIR.y, Math.cos(sunTheta) * SUN_HORIZ);
+    sunLight.position.copy(sunDir).multiplyScalar(300);
+    viewUniforms.uSunV.value.copy(sunDir).transformDirection(view);
     viewUniforms.uCenterV.value.setFromMatrixPosition(system.matrixWorld).applyMatrix4(view);
     viewUniforms.uRingNV.value.set(0, 1, 0).transformDirection(system.matrixWorld).transformDirection(view);
 
-    renderer.render(scene, camera);
+    if (composer && bloomAllowed) composer.render(dt);
+    else renderer.render(scene, camera);
     updateOverlay();
 
     // Si el equipo va lento, bajar la resolución para que todo siga fluido.
-    if (perfChecks < 2) {
+    if (perfChecks < 3) {
       perfFrames++;
       perfTime += dt;
       if (perfFrames >= 120) {
         const avg = perfTime / perfFrames;
-        if (avg > 0.034 && pixelRatio > 1) {
+        if (avg > 0.034 && composer && bloomAllowed) {
+          bloomAllowed = false; // primero se apaga el resplandor
+        } else if (avg > 0.034 && pixelRatio > 1) {
           pixelRatio = Math.max(1, pixelRatio - 0.5);
           renderer.setPixelRatio(pixelRatio);
           starUniforms.uPixelRatio.value = pixelRatio;
@@ -1033,6 +1142,9 @@ function startSaturn() {
       const to = currentSpherical();
       to.radius = clamp(to.radius * factor, controls.minDistance, controls.maxDistance);
       animateCamera(to, 0.45);
+    },
+    focus(key) {
+      focusBody(key);
     },
     recenter() {
       animateCamera(defaultSpherical(), 0.9);

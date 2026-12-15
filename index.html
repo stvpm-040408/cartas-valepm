@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=saturno-3d-1">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="styles.css?v=saturno-3d-5">
   <script type="importmap">
     {
       "imports": {
@@ -31,15 +31,16 @@
     <div class="sky" id="scene" aria-label="Universo 3D: arrastra para girar alrededor de Saturno y toca una luna o estrella para abrir su carta">
       <div class="fallback-sky" aria-hidden="true"></div>
       <canvas id="saturnCanvas" aria-hidden="true"></canvas>
+      <div class="vignette" aria-hidden="true"></div>
       <div class="celestial-layer" id="moons"></div>
     </div>
 
     <header class="topbar">
       <div class="brand"><div class="brand-mark" aria-hidden="true">♄</div><div class="brand-copy">ÓRBITA DE AFECTO<small>UN CIELO PARA DOS</small></div></div>
       <div class="top-actions">
-        <span class="counter"><b id="count">00</b> <span class="count-word">CARTAS</span></span>
+        <button class="counter" id="openIndex" type="button" aria-label="Ver todas las cartas" title="Ver todas las cartas"><b id="count">00</b> <span class="count-word">CARTAS</span> <span class="counter-icon" aria-hidden="true">☰</span></button>
         <span class="role-chip" id="roleLabel"></span>
-        <button class="quiet-button" id="partnerPreview" type="button" hidden>Vista de ella</button>
+        <button class="quiet-button" id="partnerPreview" type="button" title="Así ve ella la órbita" hidden><span class="preview-icon" aria-hidden="true">◑</span><span class="preview-word">Vista de ella</span></button>
         <button class="primary-button" id="newCard" type="button">＋ <span class="new-word">Nueva carta</span></button>
         <div class="account"><span class="account-email" id="signedEmail"></span><button class="icon-button" id="signOut" type="button" title="Cerrar sesión" aria-label="Cerrar sesión">↗</button></div>
       </div>
@@ -55,6 +56,7 @@
       <span class="hint-3d hint-narrow">DESLIZA PARA GIRAR · PELLIZCA PARA ACERCAR</span>
       <span class="hint-2d">ARRASTRA EL CIELO PARA DESPLAZARTE</span>
     </div>
+    <div class="toast-stack" id="toasts" aria-live="polite"></div>
     <div class="live-status" id="local" data-tone="busy" role="status">CONECTANDO CON LA ÓRBITA</div>
     <div class="scene-controls" aria-label="Controles del universo">
       <button id="zoomIn" type="button" aria-label="Acercar" title="Acercar">＋</button>
@@ -66,15 +68,22 @@
     <aside class="drawer" id="cardPanel" aria-label="Carta seleccionada" aria-hidden="true">
       <div class="drawer-head"><p id="panelEyebrow">CARTA CELESTE</p><button class="close-drawer" id="closePanel" type="button" aria-label="Cerrar carta">×</button></div>
       <div class="drawer-body">
-        <section id="cardDetails">
-          <div class="detail-kicker" id="kind">LUNA · CARTA</div>
+        <section class="letter" id="cardDetails">
+          <div class="letter-head">
+            <div class="letter-seal" id="letterSeal" aria-hidden="true"><span id="sealGlyph">◐</span></div>
+            <div>
+              <div class="detail-kicker" id="kind">LUNA · CARTA</div>
+              <div class="detail-owner"><span id="ownerBadge"></span><span class="owner-sep" aria-hidden="true">·</span><span id="viewDate">EN ÓRBITA</span></div>
+            </div>
+          </div>
           <h2 class="detail-title" id="viewName"></h2>
-          <div class="detail-owner" id="ownerBadge"></div>
           <img class="detail-image" id="cardArtwork" alt="Imagen de la carta" hidden>
           <p class="detail-note" id="viewNote"></p>
-          <div class="detail-meta"><span class="pill" id="viewTag">Recuerdo</span><span class="pill" id="viewDate">EN ÓRBITA</span></div>
+          <div class="letter-rule" aria-hidden="true"><span>✦</span></div>
+          <div class="detail-meta"><span class="pill" id="viewTag">Recuerdo</span></div>
           <div class="owner-help" id="permissionHint"></div>
           <div class="drawer-actions"><button class="primary-button" id="editSelected" type="button">Editar carta</button><button class="quiet-button" id="closePanelAction" type="button">Volver al cielo</button></div>
+          <nav class="letter-nav" aria-label="Otras cartas"><button class="nav-button" id="prevCard" type="button" aria-label="Carta anterior">‹ Anterior</button><span id="letterPosition">1 de 1</span><button class="nav-button" id="nextCard" type="button" aria-label="Carta siguiente">Siguiente ›</button></nav>
         </section>
 
         <section class="composer" id="cardComposer" hidden>
@@ -92,10 +101,16 @@
           <div class="action-message" id="actionMessage" aria-live="polite"></div>
         </section>
 
-        <section class="invite-panel" id="adminTools" hidden>
+        <section class="card-index" id="cardIndex" hidden>
+          <h3>Todas las cartas</h3>
+          <input class="index-search" id="indexSearch" type="search" placeholder="Buscar por nombre, mensaje o etiqueta" aria-label="Buscar cartas" autocomplete="off">
+          <ul class="index-list" id="indexList"></ul>
+          <p class="index-empty" id="indexEmpty" hidden>No hay cartas con ese texto.</p>
+          <section class="invite-panel" id="adminTools" hidden>
           <h3>Invitar a nuestra órbita</h3>
           <p>Habilita su correo para que se cree una cuenta. Las dos podrán crear cartas; cada quien edita las suyas y tú puedes administrar todas.</p>
           <form id="inviteForm"><div class="field"><label for="inviteEmail">Su correo</label><input id="inviteEmail" type="email" autocomplete="email" required placeholder="nombre@correo.com"></div><button class="primary-button" id="inviteSubmit" type="submit">Habilitar acceso</button><div class="action-message" id="inviteMessage" aria-live="polite"></div></form>
+          </section>
         </section>
       </div>
     </aside>
@@ -105,7 +120,7 @@
         <div class="modal-top"><div><div class="modal-kicker">ASÍ SE VE SU ESPACIO</div><h2 id="previewTitle">La órbita de ella</h2></div><button class="close-drawer" id="closePreview" type="button" aria-label="Cerrar vista previa">×</button></div>
         <p>Ella entra con su propio correo y contraseña. Encuentra el mismo Saturno y las mismas cartas que tú. Desde esta vista puede escribir una carta, elegir si será luna o estrella y añadir una imagen.</p>
         <div class="preview-card"><div class="detail-kicker">SU PANTALLA</div><h3>El mismo cielo, desde su cuenta</h3><p>Al tocar una luna o una estrella abre su carta. El botón “＋ Nueva carta” aparece arriba, igual que para ti.</p><div class="preview-list"><div class="preview-row"><span>✦ “Lo bonito de encontrarte”</span><small>SU CARTA · PUEDE EDITAR</small></div><div class="preview-row"><span>◐ “Mi universo”</span><small>TU CARTA · PUEDE VER</small></div></div></div>
-        <div class="preview-columns"><section><h4>Puede hacer</h4><p>Crear cartas, subir imágenes y editar o quitar las cartas que ella creó. Las nuevas aparecen para las dos.</p></section><section><h4>Tu acceso de administración</h4><p>Tú puedes editar y quitar cualquier carta e invitar su correo desde el panel de una carta.</p></section></div>
+        <div class="preview-columns"><section><h4>Puede hacer</h4><p>Crear cartas, subir imágenes y editar o quitar las cartas que ella creó. Las nuevas aparecen para las dos.</p></section><section><h4>Tu acceso de administración</h4><p>Tú puedes editar y quitar cualquier carta e invitar su correo desde el índice de cartas (toca el contador de arriba).</p></section></div>
         <button class="primary-button" id="closePreviewAction" type="button">Volver al universo</button>
       </section>
     </div>
@@ -129,9 +144,9 @@
 
   <noscript><div class="noscript">Esta página necesita JavaScript para mostrar el cielo y las cartas.</div></noscript>
 
-  <script src="app.js?v=saturno-3d-1"></script>
-  <script type="module" src="saturn3d.js?v=saturno-3d-1"></script>
+  <script src="app.js?v=saturno-3d-5"></script>
+  <script type="module" src="saturn3d.js?v=saturno-3d-5"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=saturno-3d-1"></script>
+  <script src="auth.js?v=saturno-3d-5"></script>
 </body>
 </html>

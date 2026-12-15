@@ -13,8 +13,10 @@
     role: null,
     loaded: false,
     composing: null, // 'new' | 'edit' | null
+    view: 'details', // 'details' | 'composer' | 'index'
     busy: false,
   };
+  let knownIds = null; // para avisar cuando la otra cuenta agrega una carta
   const nodes = new Map();
   const handlers = {};
   let renderer3d = null;
@@ -133,6 +135,15 @@
     renderer3d?.setDrawerOpen(true);
   }
 
+  function showView(view) {
+    state.view = view;
+    $('cardDetails').hidden = view !== 'details';
+    $('cardComposer').hidden = view !== 'composer';
+    $('cardIndex').hidden = view !== 'index';
+    $('adminTools').hidden = !(view === 'index' && state.role === 'admin');
+    $('cardPanel').setAttribute('aria-label', view === 'index' ? 'Índice de cartas' : view === 'composer' ? 'Editor de carta' : 'Carta seleccionada');
+  }
+
   function closeDrawer() {
     $('cardPanel').classList.remove('open');
     $('cardPanel').setAttribute('aria-hidden', 'true');
@@ -154,6 +165,13 @@
   }
 
   function fillDetails(card) {
+    const color = safeColor(card.color);
+    $('letterSeal').style.setProperty('--seal', color);
+    $('sealGlyph').textContent = isStar(card) ? '✦' : '◐';
+    const at = state.cards.indexOf(card);
+    $('letterPosition').textContent = `${at + 1} de ${state.cards.length}`;
+    $('prevCard').disabled = state.cards.length < 2;
+    $('nextCard').disabled = state.cards.length < 2;
     $('kind').textContent = `${isStar(card) ? 'ESTRELLA' : 'LUNA'} · CARTA`;
     $('panelEyebrow').textContent = isStar(card) ? 'ESTRELLA ENCONTRADA' : 'LUNA ENCONTRADA';
     $('viewName').textContent = card.name;
@@ -179,16 +197,101 @@
     state.composing = null;
     disarmRemove();
     fillDetails(card);
-    $('cardDetails').hidden = false;
-    $('cardComposer').hidden = true;
+    showView('details');
     openDrawer();
+    $('cardPanel').querySelector('.drawer-body').scrollTop = 0;
   }
 
-  function select(index) {
+  function select(index, { focus = true } = {}) {
     if (!state.cards[index]) return;
     state.selected = index;
     showDetails();
     renderBodies();
+    if (focus) renderer3d?.focus(keyOf(state.cards[index], index));
+  }
+
+  function step(delta) {
+    const total = state.cards.length;
+    if (!total) return;
+    const from = state.selected < 0 ? 0 : state.selected;
+    select((from + delta + total) % total);
+  }
+
+  /* ---------- Índice de cartas ---------- */
+  const normalize = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  function renderIndex() {
+    const query = normalize($('indexSearch').value.trim());
+    const list = $('indexList');
+    list.textContent = '';
+    let shown = 0;
+    state.cards.forEach((card, index) => {
+      const haystack = normalize(`${card.name} ${card.note} ${card.tag}`);
+      if (query && !haystack.includes(query)) return;
+      shown++;
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `index-item${index === state.selected ? ' current' : ''}`;
+      button.style.setProperty('--body', safeColor(card.color));
+      const glyph = document.createElement('span');
+      glyph.className = `index-glyph ${isStar(card) ? 'type-star' : 'type-moon'}`;
+      glyph.setAttribute('aria-hidden', 'true');
+      const text = document.createElement('span');
+      text.className = 'index-text';
+      const name = document.createElement('strong');
+      name.textContent = card.name;
+      const meta = document.createElement('small');
+      meta.textContent = `${card.tag || 'Recuerdo'} · ${ownerText(card)} · ${formatDate(card.created_at)}`;
+      text.append(name, meta);
+      button.append(glyph, text);
+      button.addEventListener('click', () => select(index));
+      item.appendChild(button);
+      list.appendChild(item);
+    });
+    $('indexEmpty').hidden = shown > 0 || !state.cards.length;
+    if (!state.cards.length) {
+      $('indexEmpty').hidden = false;
+      $('indexEmpty').textContent = 'Todavía no hay cartas en el cielo.';
+    } else {
+      $('indexEmpty').textContent = 'No hay cartas con ese texto.';
+    }
+  }
+
+  function openIndex() {
+    state.composing = null;
+    disarmRemove();
+    $('indexSearch').value = '';
+    renderIndex();
+    showView('index');
+    $('panelEyebrow').textContent = 'ÍNDICE DE CARTAS';
+    openDrawer();
+    $('cardPanel').querySelector('.drawer-body').scrollTop = 0;
+    if (hoverDevice.matches) requestAnimationFrame(() => $('indexSearch').focus({ preventScroll: true }));
+  }
+
+  /* ---------- Avisos ---------- */
+  function toast(text, action) {
+    const stack = $('toasts');
+    const node = document.createElement('div');
+    node.className = 'toast';
+    const label = document.createElement('span');
+    label.textContent = text;
+    node.appendChild(label);
+    if (action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action.label;
+      button.addEventListener('click', () => { action.run(); dismiss(); });
+      node.appendChild(button);
+    }
+    const dismiss = () => {
+      node.classList.add('leaving');
+      setTimeout(() => node.remove(), 400);
+    };
+    stack.appendChild(node);
+    while (stack.children.length > 3) stack.firstElementChild.remove();
+    setTimeout(dismiss, 8000);
   }
 
   /* ---------- Editor ---------- */
@@ -256,8 +359,7 @@
     $('add').hidden = mode !== 'new';
     $('update').hidden = mode !== 'edit';
     $('remove').hidden = mode !== 'edit';
-    $('cardDetails').hidden = true;
-    $('cardComposer').hidden = false;
+    showView('composer');
     openDrawer();
     $('cardPanel').querySelector('.drawer-body').scrollTop = 0;
     if (hoverDevice.matches) requestAnimationFrame(() => $('name').focus({ preventScroll: true }));
@@ -345,6 +447,20 @@
     const previous = state.cards[state.selected];
     const previousKey = previous ? keyOf(previous, state.selected) : null;
     state.cards = Array.isArray(list) ? list : [];
+    const ids = new Set(state.cards.map((card) => card.id));
+    if (knownIds && state.user) {
+      const arrivals = state.cards.filter((card) => card.id && !knownIds.has(card.id) && card.author_id !== state.user.id);
+      arrivals.forEach((card) => {
+        toast(`${isStar(card) ? '✦ Nueva estrella' : '◐ Nueva luna'} en el cielo: «${card.name}»`, {
+          label: 'Abrir',
+          run: () => {
+            const at = state.cards.findIndex((c) => c.id === card.id);
+            if (at >= 0 && !state.composing) select(at);
+          },
+        });
+      });
+    }
+    knownIds = ids;
     state.loaded = true;
     state.selected = previousKey ? state.cards.findIndex((card, index) => keyOf(card, index) === previousKey) : -1;
 
@@ -357,10 +473,11 @@
       } else if (!state.composing && drawerIsOpen()) {
         closeDrawer();
       }
-    } else if (state.selected >= 0 && drawerIsOpen() && !state.composing) {
+    } else if (state.selected >= 0 && drawerIsOpen() && state.view === 'details') {
       // Actualiza el texto sin tocar un borrador que se esté escribiendo.
       fillDetails(state.cards[state.selected]);
     }
+    if (drawerIsOpen() && state.view === 'index') renderIndex();
     renderBodies();
   }
 
@@ -371,13 +488,15 @@
     document.body.classList.toggle('signed-in', signedIn);
     $('signedEmail').textContent = state.user?.email || '';
     $('roleLabel').textContent = state.role === 'admin' ? 'ADMINISTRACIÓN' : signedIn ? 'CUENTA COMPARTIDA' : '';
-    $('adminTools').hidden = state.role !== 'admin';
+    $('adminTools').hidden = !(state.view === 'index' && state.role === 'admin');
     $('partnerPreview').hidden = state.role !== 'admin';
     renderer3d?.setShowcase(!signedIn);
     if (!signedIn) {
       state.cards = [];
       state.selected = -1;
       state.loaded = false;
+      knownIds = null;
+      $('toasts').textContent = '';
       clearComposer();
       closeDrawer();
       $('partnerModal').hidden = true;
@@ -424,6 +543,13 @@
       closeDrawer();
     }
   });
+  $('openIndex').addEventListener('click', () => {
+    if (drawerIsOpen() && state.view === 'index') closeDrawer();
+    else openIndex();
+  });
+  $('indexSearch').addEventListener('input', renderIndex);
+  $('prevCard').addEventListener('click', () => step(-1));
+  $('nextCard').addEventListener('click', () => step(1));
   $('closePanel').addEventListener('click', closeDrawer);
   $('closePanelAction').addEventListener('click', closeDrawer);
   $('note').addEventListener('input', updateNoteCount);
@@ -463,9 +589,18 @@
   $('partnerModal').addEventListener('click', (event) => { if (event.target === $('partnerModal')) closePreview(); });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (!$('partnerModal').hidden) closePreview();
-    else if (drawerIsOpen() && !state.busy) closeDrawer();
+    if (!state.user) return;
+    const typing = event.target.closest?.('input, textarea, [contenteditable]');
+    if (event.key === 'Escape') {
+      if (!$('partnerModal').hidden) closePreview();
+      else if (drawerIsOpen() && !state.busy) closeDrawer();
+      return;
+    }
+    if (typing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && drawerIsOpen() && state.view === 'details') {
+      event.preventDefault();
+      step(event.key === 'ArrowRight' ? 1 : -1);
+    }
   });
 
   // Controles del cielo
@@ -522,6 +657,7 @@
     setCards,
     setSession,
     setStatus,
+    toast,
     attachRenderer,
     detachRenderer,
     getState: () => state,
