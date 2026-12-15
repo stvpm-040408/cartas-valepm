@@ -43,6 +43,14 @@
     .space-dust,.glow,.orbit-track,.saturn-caption{display:none!important}
     .saturn-system{left:50%;top:55%;width:min(46vw,520px);height:min(42vh,380px);transform:translate(-50%,-50%);transform-style:flat;z-index:4;filter:none;background:transparent}
     .saturn-system>*{display:none!important}
+    .celestial-card.selected .orb{outline:none;outline-offset:0}
+    .celestial-name{opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+    .celestial-card:hover .celestial-name,.celestial-card:focus-visible .celestial-name{opacity:.95;transform:translateY(0)}
+    .orb{outline:none;outline-offset:0;animation:none!important;background:radial-gradient(circle at 28% 24%,#fff 0 3%,color-mix(in srgb,var(--body),white 55%) 7%,var(--body) 30%,color-mix(in srgb,var(--body),#151820 56%) 72%,#090b12 100%);box-shadow:inset -5px -4px 8px #0009,inset 2px 2px 5px #fff5,0 0 9px color-mix(in srgb,var(--body),transparent 65%)}
+    .type-moon .orb:after{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 36% 38%,#fff3 0 5%,transparent 7%),radial-gradient(circle at 67% 61%,#0005 0 7%,transparent 9%),radial-gradient(circle at 44% 72%,#0004 0 4%,transparent 6%),radial-gradient(circle at 72% 33%,#fff2 0 3%,transparent 5%);opacity:.6}
+    .type-star .orb{clip-path:none;border-radius:50%;outline:none;background:radial-gradient(circle at center,#fff 0 9%,color-mix(in srgb,var(--body),white 55%) 22%,var(--body) 48%,transparent 73%);box-shadow:none;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--body),transparent 28%));animation:none!important}
+    .type-star .orb:before,.type-star .orb:after{content:"";position:absolute;left:50%;top:50%;background:linear-gradient(90deg,transparent,#fff9 45%,#fff 50%,#fff9 55%,transparent);transform:translate(-50%,-50%)}
+    .type-star .orb:before{width:2px;height:180%}.type-star .orb:after{width:180%;height:2px;filter:blur(.3px)}
     @media(max-width:760px){.saturn-system{width:88vw;height:42vh;top:55%}}
   </style>
 </head>
@@ -165,6 +173,6 @@
     show(0);
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=realistic-restored-5"></script>
+  <script src="auth.js?v=realistic-celestials-6"></script>
 </body>
 </html>
