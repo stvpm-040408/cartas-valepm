@@ -1,21 +1,82 @@
-/* Shared accounts and letters for Orbita de amor. */
+/* Cuentas y cartas compartidas de Órbita de afecto (Supabase). */
 (() => {
+  'use strict';
+
   const PROJECT_URL = 'https://fzfqsxryczvvvjkdqxdn.supabase.co';
   const PUBLISHABLE_KEY = 'sb_publishable_Tkpa7az8S1zl0wkfEEFwZA_XptxOR6n';
-  const client = window.supabase.createClient(PROJECT_URL, PUBLISHABLE_KEY);
+  const BUCKET = 'orbit-letters';
+  const SIGNED_URL_SECONDS = 6 * 60 * 60;
+  const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+  const MAX_INPUT_BYTES = 40 * 1024 * 1024;
   const $ = (id) => document.getElementById(id);
+  const ui = window.OrbitUI;
+
+  // Lee los datos del enlace de correo antes de que Supabase limpie la dirección.
+  const hashParams = new URLSearchParams(location.hash.slice(1));
+  const queryParams = new URLSearchParams(location.search);
+  const arrivedForRecovery = hashParams.get('type') === 'recovery' || queryParams.get('type') === 'recovery';
+  const redirectErrorCode = hashParams.get('error_code') || queryParams.get('error_code');
+  const redirectError = hashParams.get('error_description') || queryParams.get('error_description');
+  const initialMode = queryParams.get('modo') === 'registro' ? 'signup' : 'login';
+
+  let client = null;
   let user = null;
   let role = null;
   let channel = null;
+  let mode = 'login';
   let busy = false;
+  let opening = null;
+  let loadSeq = 0;
+  let latestLoad = Promise.resolve();
+  let reloadTimer = null;
+  let refreshTimer = null;
+  let hiddenAt = 0;
+  let realtimeLost = false;
+  const signedUrls = new Map();
 
-  function message(target, text, bad = false) {
-    const node = $(target);
+  /* ---------- Mensajes ---------- */
+  function message(text, bad = false) {
+    const node = $('authMessage');
     node.textContent = text || '';
-    node.classList.toggle('error', bad);
+    node.classList.toggle('error', !!bad);
   }
 
-  function setMode(mode) {
+  function friendly(error, fallback) {
+    const raw = String(error?.message || error || '').trim();
+    const text = raw.toLowerCase();
+    if (!raw) return fallback;
+    if (text.includes('invalid login credentials')) return 'Correo o contraseña incorrectos.';
+    if (text.includes('email not confirmed')) return 'Primero confirma tu correo con el enlace que te enviamos (revisa también spam).';
+    if (text.includes('user already registered')) return 'Ese correo ya tiene una cuenta. Inicia sesión o cambia tu contraseña.';
+    if (text.includes('password should be') || text.includes('password is too short')) return 'La contraseña es muy corta: usa al menos 10 caracteres.';
+    if (text.includes('should be different')) return 'La contraseña nueva debe ser distinta a la anterior.';
+    if (text.includes('rate limit') || text.includes('for security purposes') || text.includes('too many')) return 'Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.';
+    if (text.includes('failed to fetch') || text.includes('networkerror') || text.includes('network request failed') || text.includes('load failed')) return 'No hay conexión con la órbita. Revisa tu internet e inténtalo de nuevo.';
+    if (text.includes('jwt expired') || text.includes('session') && text.includes('missing')) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
+    if (text.includes('row-level security') || text.includes('permission denied')) return 'No tienes permiso para hacer eso.';
+    if (text.includes('payload too large') || text.includes('exceeded the maximum')) return 'La imagen es demasiado grande. Prueba con una de menos de 8 MB.';
+    if (text.includes('invalid email') || text.includes('unable to validate email')) return 'Escribe un correo válido.';
+    return raw || fallback;
+  }
+
+  function linkErrorText(code) {
+    if (code === 'otp_expired') return 'Ese enlace ya venció o ya se usó. Pide uno nuevo con “Cambiar contraseña”.';
+    return redirectError ? `El enlace no funcionó: ${redirectError}` : 'El enlace no funcionó. Pide uno nuevo.';
+  }
+
+  /* ---------- Pantalla de acceso ---------- */
+  function showGate() {
+    $('authGate').hidden = false;
+    document.body.classList.remove('booting');
+  }
+
+  function hideGate() {
+    $('authGate').hidden = true;
+    document.body.classList.remove('booting');
+  }
+
+  function setMode(next) {
+    mode = next;
     const signup = mode === 'signup';
     const recovery = mode === 'recovery';
     $('authTitle').textContent = recovery ? 'Elige una contraseña nueva' : signup ? 'Crea tu acceso' : 'Un espacio de dos';
@@ -28,256 +89,420 @@
     $('authSwitch').textContent = signup ? 'Ya tengo cuenta · Iniciar sesión' : 'Crear una cuenta';
     $('authSwitch').hidden = recovery;
     $('forgotPassword').hidden = signup || recovery;
-    $('authPassword').placeholder = recovery ? 'Nueva contraseña (mínimo 10 caracteres)' : signup ? 'Crea una contraseña (mínimo 10 caracteres)' : 'Tu contraseña';
-    $('authPassword').autocomplete = signup || recovery ? 'new-password' : 'current-password';
-    $('authMode').value = mode;
-    message('authMessage', '');
+    $('authEmail').hidden = recovery;
+    $('authEmail').required = !recovery;
+    const password = $('authPassword');
+    password.placeholder = recovery ? 'Nueva contraseña (mínimo 10 caracteres)' : signup ? 'Crea una contraseña (mínimo 10 caracteres)' : 'Tu contraseña';
+    password.autocomplete = signup || recovery ? 'new-password' : 'current-password';
+    if (signup || recovery) password.minLength = 10;
+    else password.removeAttribute('minlength');
+    message('');
   }
 
-  async function loadCards() {
-    const { data, error } = await client.from('orbit_cards').select('*').order('created_at', { ascending: true });
-    if (error) throw error;
-    cards = data || [];
-    if (!cards.length && role === 'admin') {
-      const starterCards = [
-        { name: 'Mi universo', note: 'Cada estrella me recuerda que, entre tantos mundos, siempre elegiría el tuyo.', tag: 'Cerca de ti', color: '#d9b38c', body_type: 'moon' },
-        { name: 'Mi lugar seguro', note: 'Contigo hasta el silencio se siente como hogar.', tag: 'Hogar', color: '#d4a4a0', body_type: 'star' },
-        { name: 'Nuestro infinito', note: 'Si el universo se expande, que nos encuentre de la mano.', tag: 'Infinito', color: '#a9bfd1', body_type: 'moon' },
-        { name: 'Un deseo', note: 'Que la vida nos regale muchos cielos para mirar juntos.', tag: 'Deseo', color: '#c7b6dd', body_type: 'star' },
-      ].map((card) => ({ ...card, author_id: user.id }));
-      const { error: insertError } = await client.from('orbit_cards').insert(starterCards);
-      if (insertError) throw insertError;
-      const result = await client.from('orbit_cards').select('*').order('created_at', { ascending: true });
-      if (result.error) throw result.error;
-      cards = result.data || [];
-    }
-    const withImages = await Promise.all(cards.map(async (card) => {
-      if (!card.image_path) return card;
-      const { data } = await client.storage.from('orbit-letters').createSignedUrl(card.image_path, 3600);
-      return { ...card, image_url: data?.signedUrl || '' };
-    }));
-    cards = withImages;
-    if (cards.length) {
-      const keepPanelOpen = $('cardPanel').classList.contains('open');
-      show(Math.min(Math.max(selected, 0), cards.length - 1), keepPanelOpen);
-    }
-    else { selected = -1; draw(); clearComposer(); }
-    refreshPermissions();
+  function setFormDisabled(disabled) {
+    ['authSubmit', 'authSwitch', 'forgotPassword'].forEach((id) => { $(id).disabled = disabled; });
   }
 
-  function clearComposer() {
-    $('name').value = '';
-    $('note').value = '';
-    $('tag').value = '';
-    $('color').value = '#d9b38c';
-    $('bodyType').value = 'moon';
-    document.querySelectorAll('.type-choice').forEach((button) => button.classList.toggle('active', button.dataset.bodyType === 'moon'));
-    $('cardImage').value = '';
-    $('imagePreview').hidden = true;
-    $('cardArtwork').hidden = true;
+  /* ---------- Imágenes ---------- */
+  function newId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   }
 
-  function refreshPermissions() {
-    const card = cards[selected];
-    const canEdit = !!card && (role === 'admin' || card.author_id === user?.id);
-    $('update').hidden = !canEdit;
-    $('remove').hidden = !canEdit;
-    $('editSelected').hidden = !canEdit;
-    $('add').hidden = selected >= 0;
-    $('adminTools').hidden = role !== 'admin';
-    $('signedEmail').textContent = user?.email || '';
-    $('roleLabel').textContent = role === 'admin' ? 'ADMINISTRACIÓN' : 'CUENTA COMPARTIDA';
-    if (card) {
-      const isOwner = card.author_id === user?.id;
-      $('ownerBadge').textContent = isOwner ? 'Tu carta' : role === 'admin' ? 'Carta de la otra cuenta' : 'Carta de Samuel';
-      $('permissionHint').textContent = role === 'admin'
-        ? 'Como administradora, puedes editar cualquier carta de la órbita.'
-        : isOwner ? 'Puedes editar esta carta cuando quieras. Los cambios aparecen para las dos.' : 'Puedes leer esta carta y crear las tuyas. Solo la persona administradora puede editarla.';
+  function loadImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('No se pudo leer esa imagen.')); };
+      img.src = url;
+    });
+  }
+
+  // Reduce las fotos grandes del celular antes de subirlas (más rápido y sin pasar de 8 MB).
+  async function prepareImage(file) {
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) throw new Error('Elige una imagen JPG, PNG, WebP o GIF.');
+    if (file.size > MAX_INPUT_BYTES) throw new Error('Esa imagen es demasiado pesada. Elige una de menos de 40 MB.');
+    if (file.type === 'image/gif' || file.size <= 1.5 * 1024 * 1024) {
+      if (file.size > MAX_IMAGE_BYTES) throw new Error('La imagen debe pesar menos de 8 MB.');
+      return file;
     }
-    $('local').textContent = 'SINCRONIZADO EN LA ÓRBITA';
+    try {
+      const img = await loadImage(file);
+      const scale = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const toBlob = (type, quality) => new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+      let blob = file.type === 'image/jpeg' ? null : await toBlob('image/webp', 0.86);
+      if (!blob || blob.type !== 'image/webp') blob = await toBlob('image/jpeg', 0.86);
+      if (blob && blob.size < file.size) {
+        const extension = blob.type === 'image/webp' ? 'webp' : 'jpg';
+        return new File([blob], `${file.name.replace(/\.[^.]+$/, '') || 'foto'}.${extension}`, { type: blob.type });
+      }
+    } catch (error) {
+      console.warn('[Órbita] No se pudo optimizar la imagen; se sube la original.', error);
+    }
+    if (file.size > MAX_IMAGE_BYTES) throw new Error('La imagen debe pesar menos de 8 MB.');
+    return file;
   }
 
   async function uploadImage(file) {
     if (!file) return null;
-    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) throw new Error('Elige una imagen JPG, PNG, WebP o GIF.');
-    if (file.size > 8 * 1024 * 1024) throw new Error('La imagen debe pesar menos de 8 MB.');
-    const extension = file.name.split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-    const path = `${user.id}/${crypto.randomUUID()}.${extension}`;
-    const { error } = await client.storage.from('orbit-letters').upload(path, file, { upsert: false, contentType: file.type });
-    if (error) throw error;
+    const ready = await prepareImage(file);
+    const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[ready.type] || 'jpg';
+    const path = `${user.id}/${newId()}.${extension}`;
+    const { error } = await client.storage.from(BUCKET).upload(path, ready, { upsert: false, contentType: ready.type, cacheControl: '3600' });
+    if (error) throw new Error(friendly(error, 'No se pudo subir la imagen.'));
     return path;
   }
 
-  function draft() {
-    const name = $('name').value.trim();
-    const note = $('note').value.trim();
-    if (!name || !note) throw new Error('Escribe un nombre y un mensaje para tu carta.');
-    return { name, note, tag: $('tag').value.trim() || 'Recuerdo', color: $('color').value, body_type: $('bodyType').value === 'star' ? 'star' : 'moon' };
-  }
-
-  async function addCard() {
-    let imagePath = null;
+  async function removeImages(paths) {
+    const list = paths.filter(Boolean);
+    if (!list.length) return;
     try {
-      const content = draft();
-      $('add').disabled = true;
-      message('actionMessage', 'Guardando tu carta en la órbita…');
-      imagePath = await uploadImage($('cardImage').files[0]);
-      const { data: inserted, error } = await client.from('orbit_cards').insert({ ...content, author_id: user.id, image_path: imagePath }).select('id').single();
-      if (error) throw error;
-      const newId = inserted.id;
-      await loadCards();
-      selected = cards.findIndex((card) => card.id === newId);
-      if (selected < 0) selected = cards.length - 1;
-      show(selected);
-      clearComposer();
-      $('cardDetails').hidden = false;
-      $('cardComposer').hidden = true;
-      $('local').textContent = 'CARTA AÑADIDA PARA LAS DOS';
+      await client.storage.from(BUCKET).remove(list);
+      list.forEach((path) => signedUrls.delete(path));
     } catch (error) {
-      if (imagePath) await client.storage.from('orbit-letters').remove([imagePath]);
-      message('actionMessage', error.message || 'No se pudo guardar la carta.', true);
-    } finally { $('add').disabled = false; }
-  }
-
-  async function updateCard() {
-    const current = cards[selected];
-    if (!current) return;
-    let newImagePath = null;
-    try {
-      const content = draft();
-      if ($('cardImage').files[0]) newImagePath = await uploadImage($('cardImage').files[0]);
-      const { error } = await client.from('orbit_cards').update({ ...content, image_path: newImagePath || current.image_path }).eq('id', current.id);
-      if (error) throw error;
-      if (newImagePath && current.image_path) await client.storage.from('orbit-letters').remove([current.image_path]);
-      await loadCards();
-      $('local').textContent = 'CAMBIOS GUARDADOS PARA LAS DOS';
-    } catch (error) {
-      if (newImagePath) await client.storage.from('orbit-letters').remove([newImagePath]);
-      message('actionMessage', error.message || 'No se pudo actualizar la carta.', true);
+      console.warn('[Órbita] No se pudo borrar una imagen antigua.', error);
     }
   }
 
-  async function removeCard() {
-    const current = cards[selected];
-    if (!current) return;
-    try {
-      const { error } = await client.from('orbit_cards').delete().eq('id', current.id);
-      if (error) throw error;
-      if (current.image_path) await client.storage.from('orbit-letters').remove([current.image_path]);
-      selected = Math.max(0, selected - 1);
-      await loadCards();
-      $('local').textContent = 'CARTA RETIRADA DEL CIELO';
-    } catch (error) { message('actionMessage', error.message || 'No se pudo retirar la carta.', true); }
+  async function withImages(cards) {
+    const now = Date.now();
+    const needed = [...new Set(cards.map((card) => card.image_path).filter((path) => path && !(signedUrls.get(path)?.expires > now + 15 * 60 * 1000)))];
+    if (needed.length) {
+      const { data, error } = await client.storage.from(BUCKET).createSignedUrls(needed, SIGNED_URL_SECONDS);
+      if (error) console.warn('[Órbita] No se pudieron preparar las imágenes.', error);
+      (data || []).forEach((item) => {
+        if (item?.signedUrl && item.path) signedUrls.set(item.path, { url: item.signedUrl, expires: now + SIGNED_URL_SECONDS * 1000 });
+      });
+    }
+    return cards.map((card) => ({ ...card, image_url: card.image_path ? signedUrls.get(card.image_path)?.url || '' : '' }));
   }
 
-  async function openWorkspace(session) {
-    user = session.user;
-    const { data, error } = await client.rpc('orbit_member_role');
-    if (error || !data) {
-      await client.auth.signOut();
-      document.body.classList.remove('signed-in');
-      $('authGate').hidden = false;
-      setMode('login');
-      message('authMessage', 'Ese correo todavía no tiene acceso. Pídele a la persona administradora que lo habilite.', true);
+  /* ---------- Cartas ---------- */
+  function reload() {
+    if (!user) return Promise.resolve();
+    const seq = ++loadSeq;
+    const run = (async () => {
+      const { data, error } = await client.from('orbit_cards').select('*').order('created_at', { ascending: true });
+      if (error) throw error;
+      const cards = await withImages(data || []);
+      if (seq === loadSeq && user) ui.setCards(cards);
+    })();
+    latestLoad = run;
+    // Si llega una carga más nueva, espera a esa para que la lista quede al día.
+    return run.then(() => (seq === loadSeq ? undefined : latestLoad));
+  }
+
+  function scheduleReload(delay = 250) {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      reload().catch((error) => ui.setStatus(`NO SE PUDO ACTUALIZAR · ${friendly(error, '').toUpperCase()}`.slice(0, 90), 'warn'));
+    }, delay);
+  }
+
+  function ensureRows(data, text) {
+    if (!data || !data.length) throw new Error(text);
+  }
+
+  ui.handlers.create = async (content, file) => {
+    const path = await uploadImage(file);
+    const { data, error } = await client.from('orbit_cards').insert({ ...content, author_id: user.id, image_path: path }).select('id').single();
+    if (error) {
+      await removeImages([path]);
+      throw new Error(friendly(error, 'No se pudo guardar la carta.'));
+    }
+    try { await reload(); } catch { scheduleReload(1000); }
+    ui.setStatus('CARTA AÑADIDA PARA LAS DOS', 'ok');
+    return data.id;
+  };
+
+  ui.handlers.update = async (card, content, { file, removeImage }) => {
+    const newPath = file ? await uploadImage(file) : null;
+    const imagePath = newPath || (removeImage ? null : card.image_path || null);
+    const { data, error } = await client
+      .from('orbit_cards')
+      .update({ ...content, image_path: imagePath, updated_at: new Date().toISOString() })
+      .eq('id', card.id)
+      .select('id');
+    if (error || !data?.length) {
+      await removeImages([newPath]);
+      if (error) throw new Error(friendly(error, 'No se pudo actualizar la carta.'));
+      ensureRows(data, 'No se pudo guardar: puede que ya no exista o que no tengas permiso para editarla.');
+    }
+    if (card.image_path && card.image_path !== imagePath) await removeImages([card.image_path]);
+    try { await reload(); } catch { scheduleReload(1000); }
+    ui.setStatus('CAMBIOS GUARDADOS PARA LAS DOS', 'ok');
+    return card.id;
+  };
+
+  ui.handlers.remove = async (card) => {
+    const { data, error } = await client.from('orbit_cards').delete().eq('id', card.id).select('id');
+    if (error) throw new Error(friendly(error, 'No se pudo retirar la carta.'));
+    ensureRows(data, 'No se pudo retirar: puede que ya no exista o que no tengas permiso.');
+    await removeImages([card.image_path]);
+    try { await reload(); } catch { scheduleReload(1000); }
+    ui.setStatus('CARTA RETIRADA DEL CIELO', 'ok');
+  };
+
+  /* ---------- Sesión ---------- */
+  async function subscribe() {
+    if (channel) await client.removeChannel(channel);
+    realtimeLost = false;
+    channel = client
+      .channel('orbit-shared-cards')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orbit_cards' }, () => scheduleReload())
+      .subscribe((status) => {
+        if (!user) return;
+        if (status === 'SUBSCRIBED') {
+          ui.setStatus('SINCRONIZADO EN LA ÓRBITA', 'ok');
+          if (realtimeLost) scheduleReload(0);
+          realtimeLost = false;
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          realtimeLost = true;
+          ui.setStatus('RECONECTANDO CON LA ÓRBITA…', 'warn');
+        }
+      });
+  }
+
+  function startTimers() {
+    clearInterval(refreshTimer);
+    // Renueva las fotos y recupera cambios perdidos aunque la página quede abierta horas.
+    refreshTimer = setInterval(() => scheduleReload(0), 20 * 60 * 1000);
+  }
+
+  function stopTimers() {
+    clearInterval(refreshTimer);
+    clearTimeout(reloadTimer);
+    refreshTimer = null;
+    reloadTimer = null;
+  }
+
+  function openWorkspace(session) {
+    if (!session?.user) return Promise.resolve();
+    if (user && role && user.id === session.user.id) return Promise.resolve();
+    if (opening) return opening;
+    opening = (async () => {
+      ui.setStatus('CONECTANDO CON LA ÓRBITA', 'busy');
+      const { data, error } = await client.rpc('orbit_member_role');
+      if (error) {
+        showGate();
+        setMode('login');
+        message(friendly(error, 'No se pudo comprobar tu acceso. Inténtalo de nuevo.'), true);
+        return;
+      }
+      if (!data) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => {});
+        showGate();
+        setMode('login');
+        message('Ese correo todavía no tiene acceso. Pídele a la persona administradora que lo habilite.', true);
+        return;
+      }
+      user = session.user;
+      role = data;
+      ui.setSession({ user, role });
+      hideGate();
+      await subscribe();
+      startTimers();
+      try {
+        await reload();
+      } catch (loadError) {
+        ui.setStatus('NO SE PUDIERON CARGAR LAS CARTAS', 'warn');
+        console.warn('[Órbita] Error al cargar las cartas.', loadError);
+        scheduleReload(3000);
+      }
+    })().finally(() => { opening = null; });
+    return opening;
+  }
+
+  async function closeWorkspace(note, bad = false) {
+    const oldChannel = channel;
+    channel = null;
+    user = null;
+    role = null;
+    stopTimers();
+    ui.setSession(null);
+    if (oldChannel) client.removeChannel(oldChannel).catch(() => {});
+    showGate();
+    setMode('login');
+    if (note) message(note, bad);
+  }
+
+  function enterRecovery() {
+    if (user) {
+      const oldChannel = channel;
+      channel = null;
+      user = null;
+      role = null;
+      stopTimers();
+      ui.setSession(null);
+      if (oldChannel) client.removeChannel(oldChannel).catch(() => {});
+    }
+    showGate();
+    setMode('recovery');
+    $('authPassword').value = '';
+    setTimeout(() => $('authPassword').focus(), 50);
+  }
+
+  /* ---------- Arranque ---------- */
+  setMode(initialMode);
+
+  if (!window.supabase?.createClient) {
+    showGate();
+    setFormDisabled(true);
+    message('No se pudo cargar la conexión segura. Revisa tu internet y recarga la página.', true);
+    ui.setStatus('SIN CONEXIÓN', 'warn');
+    return;
+  }
+
+  client = window.supabase.createClient(PROJECT_URL, PUBLISHABLE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+
+  client.auth.onAuthStateChange((event, session) => {
+    // Diferido: Supabase recomienda no llamar a su API dentro de este aviso.
+    setTimeout(() => {
+      if (event === 'PASSWORD_RECOVERY') enterRecovery();
+      else if (event === 'SIGNED_OUT' && user) closeWorkspace('Tu sesión terminó. Vuelve a entrar cuando quieras.');
+      else if (event === 'SIGNED_IN' && session && !user && mode !== 'recovery' && !busy && !document.body.classList.contains('booting')) openWorkspace(session);
+    }, 0);
+  });
+
+  client.auth.getSession().then(({ data }) => {
+    const session = data?.session;
+    if (redirectErrorCode || redirectError) {
+      showGate();
+      message(linkErrorText(redirectErrorCode), true);
+      if (session && initialMode !== 'signup') openWorkspace(session);
       return;
     }
-    role = data;
-    document.body.classList.add('signed-in');
-    $('authGate').hidden = true;
-    $('adminTools').hidden = role !== 'admin';
-    $('cardPanel').classList.remove('open');
-    $('signedEmail').textContent = user.email || '';
-    $('roleLabel').textContent = role === 'admin' ? 'ADMINISTRACIÓN' : 'CUENTA COMPARTIDA';
-    selected = 0;
-    if (channel) await client.removeChannel(channel);
-    channel = client.channel('orbit-shared-cards')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orbit_cards' }, () => loadCards().catch((e) => message('actionMessage', e.message, true)))
-      .subscribe();
-    try { await loadCards(); }
-    catch (e) { message('actionMessage', 'No se pudieron cargar las cartas: ' + e.message, true); }
-  }
+    if (arrivedForRecovery) {
+      if (session) enterRecovery();
+      else { showGate(); message('Ese enlace ya no es válido. Pide uno nuevo con “Cambiar contraseña”.', true); }
+      return;
+    }
+    if (initialMode === 'signup' || !session) {
+      showGate();
+      return;
+    }
+    openWorkspace(session).then(() => { if (!user) showGate(); });
+  }).catch((error) => {
+    showGate();
+    message(friendly(error, 'No se pudo conectar. Recarga la página.'), true);
+  });
 
-  $('add').onclick = null;
-  $('update').onclick = null;
-  $('remove').onclick = null;
-  $('authSwitch').addEventListener('click', () => setMode($('authMode').value === 'login' ? 'signup' : 'login'));
+  /* ---------- Formularios ---------- */
+  $('authSwitch').addEventListener('click', () => setMode(mode === 'login' ? 'signup' : 'login'));
+
+  $('togglePassword').addEventListener('click', () => {
+    const input = $('authPassword');
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    $('togglePassword').textContent = show ? 'Ocultar' : 'Ver';
+    $('togglePassword').setAttribute('aria-pressed', String(show));
+  });
+
   $('authForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) return;
     busy = true;
-    $('authSubmit').disabled = true;
-    message('authMessage', 'Conectando…');
+    setFormDisabled(true);
+    message('Conectando…');
     const email = $('authEmail').value.trim().toLowerCase();
     const password = $('authPassword').value;
     try {
-      if ($('authMode').value === 'recovery') {
+      if (mode === 'recovery') {
+        if (password.length < 10) throw new Error('Usa al menos 10 caracteres para la contraseña nueva.');
         const { error } = await client.auth.updateUser({ password });
         if (error) throw error;
-        setMode('login');
         $('authPassword').value = '';
-        message('authMessage', 'Contraseña actualizada. Ya puedes iniciar sesión.');
-      } else if ($('authMode').value === 'signup') {
+        const { data } = await client.auth.getSession();
+        setMode('login');
+        if (data.session) {
+          message('Contraseña actualizada. Entrando…');
+          await openWorkspace(data.session);
+        } else {
+          message('Contraseña actualizada. Ya puedes iniciar sesión.');
+        }
+      } else if (mode === 'signup') {
         const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
         if (error) throw error;
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          throw new Error('User already registered');
+        }
         if (data.session) await openWorkspace(data.session);
-        else message('authMessage', 'Revisa tu correo y confirma la cuenta. Después vuelve aquí para iniciar sesión.');
+        else message('Revisa tu correo y confirma la cuenta (mira también en spam). Después vuelve aquí para iniciar sesión.');
       } else {
         const { data, error } = await client.auth.signInWithPassword({ email, password });
         if (error) throw error;
         await openWorkspace(data.session);
+        if (user) $('authPassword').value = '';
       }
-    } catch (error) { message('authMessage', error.message || 'No fue posible completar el acceso.', true); }
-    finally { busy = false; $('authSubmit').disabled = false; }
+    } catch (error) {
+      message(friendly(error, 'No fue posible completar el acceso.'), true);
+    } finally {
+      busy = false;
+      setFormDisabled(false);
+    }
   });
+
   $('forgotPassword').addEventListener('click', async () => {
     const email = $('authEmail').value.trim().toLowerCase();
-    if (!email) return message('authMessage', 'Escribe tu correo y vuelve a tocar “Cambiar contraseña”.', true);
+    if (!email) {
+      message('Escribe tu correo arriba y vuelve a tocar “Cambiar contraseña”.', true);
+      $('authEmail').focus();
+      return;
+    }
+    $('forgotPassword').disabled = true;
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    message('authMessage', error ? error.message : 'Si hay una cuenta para ese correo, recibirás un enlace para cambiar la contraseña.', !!error);
+    message(error ? friendly(error, 'No se pudo enviar el correo.') : 'Si hay una cuenta para ese correo, recibirás un enlace para cambiar la contraseña.', !!error);
+    setTimeout(() => { $('forgotPassword').disabled = false; }, 20000);
   });
+
   $('signOut').addEventListener('click', async () => {
-    if (channel) await client.removeChannel(channel);
-    await client.auth.signOut();
-    role = null; user = null; cards = []; selected = -1; draw();
-    document.body.classList.remove('signed-in');
-    $('authGate').hidden = false;
+    const oldChannel = channel;
+    channel = null;
+    user = null;
+    role = null;
+    stopTimers();
+    ui.setSession(null);
+    if (oldChannel) client.removeChannel(oldChannel).catch(() => {});
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
+    showGate();
     setMode('login');
   });
-  $('add').addEventListener('click', (event) => { event.preventDefault(); addCard(); });
-  $('update').addEventListener('click', (event) => { event.preventDefault(); updateCard(); });
-  $('remove').addEventListener('click', (event) => { event.preventDefault(); removeCard(); });
+
   $('inviteForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const email = $('inviteEmail').value.trim().toLowerCase();
+    const button = $('inviteSubmit');
+    button.disabled = true;
+    const node = $('inviteMessage');
+    node.classList.remove('error');
+    node.textContent = 'Habilitando…';
     const { error } = await client.rpc('orbit_invite_partner', { target_email: email });
-    if (error) message('inviteMessage', error.message || 'No se pudo habilitar ese correo.', true);
-    else { $('inviteEmail').value = ''; message('inviteMessage', 'Correo habilitado. Ahora esa persona puede crear su cuenta con su propio correo y contraseña.'); }
-  });
-  $('cardImage').addEventListener('change', () => {
-    const file = $('cardImage').files[0];
-    if (!file) { $('imagePreview').hidden = true; return; }
-    $('imagePreview').src = URL.createObjectURL(file);
-    $('imagePreview').hidden = false;
-  });
-
-  window.onCardShown = (index) => { refreshPermissions(); const card = cards[index]; $('cardArtwork').hidden = !card?.image_url; $('cardArtwork').src = card?.image_url || ''; };
-  window.addEventListener('resize', () => { if (cards.length) position(); });
-  let recoveryMode = false;
-  client.auth.onAuthStateChange((event) => {
-    if (event === 'PASSWORD_RECOVERY') {
-      recoveryMode = true;
-      document.body.classList.remove('signed-in');
-      $('authGate').hidden = false;
-      setMode('recovery');
+    button.disabled = false;
+    if (error) {
+      node.textContent = friendly(error, 'No se pudo habilitar ese correo.');
+      node.classList.add('error');
+    } else {
+      $('inviteEmail').value = '';
+      node.textContent = 'Correo habilitado. Ahora esa persona puede crear su cuenta con su propio correo y contraseña.';
     }
   });
-  const initialMode = new URLSearchParams(location.search).get('modo') === 'registro' ? 'signup' : 'login';
-  setMode(initialMode);
-  client.auth.getSession().then(({ data }) => {
-    if (initialMode === 'signup') {
-      document.body.classList.remove('signed-in');
-      $('authGate').hidden = false;
-    } else if (data.session && !recoveryMode) openWorkspace(data.session);
-    else if (!data.session) { document.body.classList.remove('signed-in'); $('authGate').hidden = false; }
+
+  /* ---------- Mantener todo al día ---------- */
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (user && hiddenAt && Date.now() - hiddenAt > 60 * 1000) scheduleReload(0);
   });
+  window.addEventListener('online', () => { if (user) scheduleReload(0); });
+  window.addEventListener('offline', () => { if (user) ui.setStatus('SIN INTERNET · LOS CAMBIOS SE VERÁN AL VOLVER', 'warn'); });
 })();

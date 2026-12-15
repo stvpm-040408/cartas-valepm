@@ -1,0 +1,1053 @@
+/*
+ * Saturno 3D de Órbita de afecto.
+ * Escena WebGL (three.js) con Saturno, anillos con sombras reales, campo de estrellas,
+ * nebulosa y una luna o estrella en órbita por cada carta.
+ * Si el navegador no tiene WebGL, la página sigue funcionando con la imagen de respaldo.
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const ui = window.OrbitUI;
+const canvas = document.getElementById('saturnCanvas');
+const sceneHost = document.getElementById('scene');
+const moonsLayer = document.getElementById('moons');
+
+function supportsWebGL() {
+  try {
+    const probe = document.createElement('canvas');
+    return !!(window.WebGLRenderingContext && (probe.getContext('webgl2') || probe.getContext('webgl')));
+  } catch {
+    return false;
+  }
+}
+
+if (ui && canvas && sceneHost && supportsWebGL()) {
+  try {
+    startSaturn();
+  } catch (error) {
+    console.warn('[Saturno 3D] No se pudo iniciar la escena 3D; se usa la imagen de respaldo.', error);
+    ui.detachRenderer?.();
+  }
+}
+
+function startSaturn() {
+  /* ---------- Constantes de la escena ---------- */
+  const R = 10; // radio ecuatorial de Saturno
+  const OBLATE = 0.905; // Saturno está achatado en los polos
+  const RING_IN = R * 1.11;
+  const RING_OUT = R * 2.33;
+  const SUN_DIR = new THREE.Vector3(0.62, 0.44, 0.82).normalize();
+  const reduceMotionQuery = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const state = {
+    width: 1,
+    height: 1,
+    portrait: false,
+    motion: true,
+    hovering: false,
+    showcase: true,
+    drawerOpen: false,
+    shiftX: 0,
+    shiftY: 0,
+    baseFov: 38,
+    timeScale: 1,
+    simTime: (Date.now() / 1000) % 100000, // reloj compartido: las dos ven el mismo cielo
+    interacted: false,
+    camAnim: null,
+  };
+
+  /* ---------- Utilidades ---------- */
+  function hashString(text) {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const smooth = (e0, e1, x) => {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  /* ---------- Renderizador ---------- */
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.setClearColor(0x03050b, 1);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.5, 7000);
+  const smallScreen = Math.min(screen.width, screen.height) < 700;
+
+  /* ---------- Shaders compartidos ---------- */
+  const NOISE_GLSL = /* glsl */ `
+    vec3 mod289(vec3 x){return x-floor(x*(1.0/289.0))*289.0;}
+    vec4 mod289(vec4 x){return x-floor(x*(1.0/289.0))*289.0;}
+    vec4 permute(vec4 x){return mod289(((x*34.0)+10.0)*x);}
+    vec4 taylorInvSqrt(vec4 r){return 1.79284291400159-0.85373472095314*r;}
+    float snoise(vec3 v){
+      const vec2 C=vec2(1.0/6.0,1.0/3.0);
+      const vec4 D=vec4(0.0,0.5,1.0,2.0);
+      vec3 i=floor(v+dot(v,C.yyy));
+      vec3 x0=v-i+dot(i,C.xxx);
+      vec3 g=step(x0.yzx,x0.xyz);
+      vec3 l=1.0-g;
+      vec3 i1=min(g.xyz,l.zxy);
+      vec3 i2=max(g.xyz,l.zxy);
+      vec3 x1=x0-i1+C.xxx;
+      vec3 x2=x0-i2+C.yyy;
+      vec3 x3=x0-D.yyy;
+      i=mod289(i);
+      vec4 p=permute(permute(permute(i.z+vec4(0.0,i1.z,i2.z,1.0))+i.y+vec4(0.0,i1.y,i2.y,1.0))+i.x+vec4(0.0,i1.x,i2.x,1.0));
+      float n_=0.142857142857;
+      vec3 ns=n_*D.wyz-D.xzx;
+      vec4 j=p-49.0*floor(p*ns.z*ns.z);
+      vec4 x_=floor(j*ns.z);
+      vec4 y_=floor(j-7.0*x_);
+      vec4 x=x_*ns.x+ns.yyyy;
+      vec4 y=y_*ns.x+ns.yyyy;
+      vec4 h=1.0-abs(x)-abs(y);
+      vec4 b0=vec4(x.xy,y.xy);
+      vec4 b1=vec4(x.zw,y.zw);
+      vec4 s0=floor(b0)*2.0+1.0;
+      vec4 s1=floor(b1)*2.0+1.0;
+      vec4 sh=-step(h,vec4(0.0));
+      vec4 a0=b0.xzyw+s0.xzyw*sh.xxyy;
+      vec4 a1=b1.xzyw+s1.xzyw*sh.zzww;
+      vec3 p0=vec3(a0.xy,h.x);
+      vec3 p1=vec3(a0.zw,h.y);
+      vec3 p2=vec3(a1.xy,h.z);
+      vec3 p3=vec3(a1.zw,h.w);
+      vec4 norm=taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+      p0*=norm.x;p1*=norm.y;p2*=norm.z;p3*=norm.w;
+      vec4 m=max(0.5-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.0);
+      m=m*m;
+      return 105.0*dot(m*m,vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+    }
+    float fbm(vec3 p){
+      float a=0.5,s=0.0;
+      for(int i=0;i<5;i++){s+=a*snoise(p);p=p*2.03+vec3(1.7,9.2,3.1);a*=0.5;}
+      return s;
+    }
+    vec3 sphereDir(vec2 uv){
+      float theta=(1.0-uv.y)*3.14159265;
+      float phi=uv.x*6.2831853;
+      return vec3(-cos(phi)*sin(theta),cos(theta),sin(phi)*sin(theta));
+    }
+  `;
+
+  // Textura de Saturno (bandas, tormentas, polo azulado). Se genera una sola vez en la GPU.
+  const PLANET_BAKE_FS = /* glsl */ `
+    varying vec2 vUv;
+    ${NOISE_GLSL}
+    void main(){
+      vec3 p=sphereDir(vUv);
+      float lat=p.y;
+      float warp=fbm(vec3(p.x*2.4,p.y*15.0,p.z*2.4))*0.030+fbm(vec3(p.x*7.0,p.y*46.0,p.z*7.0))*0.007;
+      float y=lat+warp;
+      float bands=0.46*sin(y*29.0+0.6)+0.26*sin(y*63.0+2.1)+0.16*sin(y*127.0+4.0)+0.09*sin(y*241.0+1.0);
+      float t=0.5+0.5*bands/0.97;
+      vec3 cDark=vec3(0.50,0.39,0.29);
+      vec3 cMid=vec3(0.78,0.66,0.49);
+      vec3 cLight=vec3(0.95,0.88,0.72);
+      vec3 col=mix(cDark,cMid,smoothstep(0.0,0.55,t));
+      col=mix(col,cLight,smoothstep(0.5,1.0,t));
+      float eq=exp(-pow(lat/0.17,2.0));
+      col=mix(col,vec3(0.97,0.91,0.74),eq*0.42);
+      float southTint=smoothstep(0.1,0.6,-lat)*0.25;
+      col=mix(col,col*vec3(0.92,0.86,0.80),southTint);
+      float pole=smoothstep(0.80,0.97,abs(lat));
+      col=mix(col,vec3(0.56,0.61,0.67),pole*0.68);
+      float storms=fbm(vec3(p.x*10.0,p.y*64.0,p.z*10.0));
+      col*=0.93+0.09*storms;
+      float spot=smoothstep(0.72,0.95,snoise(p*3.0+vec3(5.0)))*smoothstep(0.35,0.2,abs(lat-0.42));
+      col=mix(col,vec3(0.98,0.95,0.86),spot*0.35);
+      gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+    }
+  `;
+
+  // Nebulosa violeta del fondo (en tonos parecidos a la foto original).
+  const NEBULA_BAKE_FS = /* glsl */ `
+    varying vec2 vUv;
+    ${NOISE_GLSL}
+    void main(){
+      vec3 d=sphereDir(vUv);
+      float n1=fbm(d*1.7+vec3(3.1,1.7,0.4));
+      float n2=fbm(d*3.4+vec3(-2.0,5.0,1.0));
+      float clouds=smoothstep(-0.05,0.85,n1*0.65+n2*0.45+0.2);
+      float band=exp(-pow(dot(d,normalize(vec3(0.25,1.0,-0.35)))/0.5,2.0));
+      float hue=fbm(d*2.1+7.0)*0.5+0.5;
+      vec3 indigo=vec3(0.07,0.10,0.33);
+      vec3 purple=vec3(0.26,0.11,0.42);
+      vec3 magenta=vec3(0.40,0.13,0.33);
+      vec3 col=mix(indigo,purple,hue);
+      col=mix(col,magenta,smoothstep(0.62,0.9,fbm(d*4.0+11.0)*0.5+0.5)*0.45);
+      col*=clouds*(0.3+0.7*band)*1.15;
+      col*=0.55+0.45*smoothstep(-0.25,0.45,fbm(d*6.5+3.0));
+      col+=vec3(0.014,0.016,0.034);
+      gl_FragColor=vec4(clamp(col,0.0,1.0),1.0);
+    }
+  `;
+
+  const FULLSCREEN_VS = /* glsl */ `
+    varying vec2 vUv;
+    void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }
+  `;
+
+  /* ---------- Texturas generadas ---------- */
+  const bakeTargets = [];
+  function createBake(fragmentShader, width, height) {
+    const target = new THREE.WebGLRenderTarget(width, height, {
+      depthBuffer: false,
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.RepeatWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+    });
+    const entry = { target, fragmentShader };
+    bakeTargets.push(entry);
+    renderBake(entry);
+    return target.texture;
+  }
+  function renderBake({ target, fragmentShader }) {
+    const material = new THREE.ShaderMaterial({ vertexShader: FULLSCREEN_VS, fragmentShader, depthTest: false, depthWrite: false });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+    const bakeScene = new THREE.Scene();
+    bakeScene.add(quad);
+    const bakeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    renderer.setRenderTarget(target);
+    renderer.render(bakeScene, bakeCamera);
+    renderer.setRenderTarget(null);
+    quad.geometry.dispose();
+    material.dispose();
+  }
+
+  // Perfil radial de los anillos: D, C, B, división de Cassini, A (con Encke y Keeler) y F.
+  function makeRingTexture() {
+    const W = 2048;
+    const data = new Uint8Array(W * 4);
+    const rand = mulberry32(1987);
+    const lattice = (scale) => {
+      const n = Math.ceil(W / scale) + 2;
+      const values = Array.from({ length: n }, () => rand());
+      return (i) => {
+        const x = i / scale;
+        const k = Math.floor(x);
+        const f = x - k;
+        const s = f * f * (3 - 2 * f);
+        return values[k] * (1 - s) + values[k + 1] * s;
+      };
+    };
+    const fine = lattice(2.2);
+    const mid = lattice(9);
+    const broad = lattice(41);
+    const toByte = (v) => Math.round(clamp(v, 0, 1) * 255);
+    for (let i = 0; i < W; i++) {
+      const r = (RING_IN + ((RING_OUT - RING_IN) * (i + 0.5)) / W) / R;
+      let density = 0;
+      let color = [0.6, 0.56, 0.5];
+      if (r < 1.236) {
+        density = 0.035 * smooth(1.11, 1.2, r);
+        color = [0.48, 0.45, 0.42];
+      } else if (r < 1.527) {
+        const t = (r - 1.236) / (1.527 - 1.236);
+        density = 0.1 + 0.12 * t + 0.1 * Math.max(0, Math.sin(r * 420)) * mid(i);
+        color = [0.58, 0.53, 0.47];
+      } else if (r < 1.951) {
+        const t = (r - 1.527) / (1.951 - 1.527);
+        density = 0.68 + 0.26 * Math.sin(t * Math.PI * 0.85) + 0.06 * broad(i);
+        color = [0.84 + 0.05 * t, 0.76 + 0.05 * t, 0.62 + 0.05 * t];
+        density *= smooth(1.527, 1.545, r);
+      } else if (r < 2.027) {
+        density = 0.05 + 0.05 * mid(i);
+        color = [0.42, 0.4, 0.38];
+      } else if (r < 2.269) {
+        density = 0.56 + 0.08 * broad(i);
+        color = [0.78, 0.73, 0.65];
+        density *= smooth(2.027, 2.04, r);
+        if (r > 2.211 && r < 2.218) density *= 0.06; // división de Encke
+        if (r > 2.2615 && r < 2.2645) density *= 0.2; // división de Keeler
+      } else if (r > 2.316 && r < 2.33) {
+        density = 0.34 * Math.exp(-Math.pow((r - 2.323) / 0.0035, 2));
+        color = [0.84, 0.8, 0.74];
+      }
+      density *= 0.8 + 0.4 * fine(i);
+      const shade = 0.8 + 0.28 * mid(i) + 0.08 * (broad(i) - 0.5);
+      data[i * 4] = toByte(Math.pow(color[0] * shade, 1 / 1.1));
+      data[i * 4 + 1] = toByte(Math.pow(color[1] * shade, 1 / 1.1));
+      data[i * 4 + 2] = toByte(Math.pow(color[2] * shade, 1 / 1.1));
+      data[i * 4 + 3] = toByte(density);
+    }
+    const texture = new THREE.DataTexture(data, W, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
+  function canvasTexture(size, draw, height = size) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = height;
+    draw(c.getContext('2d'), size, height);
+    const texture = new THREE.CanvasTexture(c);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  function makeMoonTexture() {
+    const rand = mulberry32(42);
+    const texture = canvasTexture(512, (g, w, h) => {
+      g.fillStyle = '#bdbdbd';
+      g.fillRect(0, 0, w, h);
+      const blot = (x, y, r, v, a) => {
+        for (const dx of [-w, 0, w]) {
+          const grd = g.createRadialGradient(x + dx, y, 0, x + dx, y, r);
+          grd.addColorStop(0, `rgba(${v},${v},${v},${a})`);
+          grd.addColorStop(1, `rgba(${v},${v},${v},0)`);
+          g.fillStyle = grd;
+          g.beginPath();
+          g.arc(x + dx, y, r, 0, Math.PI * 2);
+          g.fill();
+        }
+      };
+      for (let i = 0; i < 80; i++) blot(rand() * w, rand() * h, 12 + rand() * 60, Math.round(95 + rand() * 110), 0.32);
+      for (let i = 0; i < 190; i++) {
+        const x = rand() * w;
+        const y = 24 + rand() * (h - 48);
+        const r = 1.5 + Math.pow(rand(), 3) * 15;
+        blot(x, y, r, 70, 0.55);
+        g.strokeStyle = 'rgba(240,240,240,0.32)';
+        g.lineWidth = Math.max(0.8, r * 0.18);
+        g.beginPath();
+        g.arc(x - r * 0.12, y - r * 0.12, r * 0.86, Math.PI * 0.9, Math.PI * 1.9);
+        g.stroke();
+      }
+    }, 256);
+    texture.anisotropy = 4;
+    return texture;
+  }
+
+  const glowTexture = canvasTexture(128, (g, s) => {
+    const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.12, 'rgba(255,255,255,0.75)');
+    grd.addColorStop(0.35, 'rgba(255,255,255,0.18)');
+    grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, s, s);
+  });
+  const spikeTexture = canvasTexture(256, (g, s) => {
+    const line = (horizontal) => {
+      const grd = horizontal ? g.createLinearGradient(0, 0, s, 0) : g.createLinearGradient(0, 0, 0, s);
+      grd.addColorStop(0, 'rgba(255,255,255,0)');
+      grd.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+      grd.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grd;
+      if (horizontal) g.fillRect(0, s / 2 - 1.5, s, 3);
+      else g.fillRect(s / 2 - 1.5, 0, 3, s);
+    };
+    line(true);
+    line(false);
+  });
+  const haloTexture = canvasTexture(256, (g, s) => {
+    g.strokeStyle = 'rgba(255,255,255,0.95)';
+    g.lineWidth = 3;
+    g.shadowColor = 'rgba(255,255,255,0.9)';
+    g.shadowBlur = 10;
+    g.beginPath();
+    g.arc(s / 2, s / 2, s * 0.4, 0, Math.PI * 2);
+    g.stroke();
+  });
+
+  const planetTexture = createBake(PLANET_BAKE_FS, smallScreen ? 1024 : 2048, smallScreen ? 512 : 1024);
+  const nebulaTexture = createBake(NEBULA_BAKE_FS, smallScreen ? 1024 : 2048, smallScreen ? 512 : 1024);
+  const ringTexture = makeRingTexture();
+  const moonTexture = makeMoonTexture();
+
+  /* ---------- Fondo: nebulosa y estrellas ---------- */
+  const nebula = new THREE.Mesh(
+    new THREE.SphereGeometry(3000, 64, 32),
+    new THREE.ShaderMaterial({
+      uniforms: { uMap: { value: nebulaTexture } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap; varying vec2 vUv;
+        void main(){
+          gl_FragColor=vec4(pow(texture2D(uMap,vUv).rgb,vec3(2.2)),1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+      side: THREE.BackSide,
+      depthWrite: false,
+    }),
+  );
+  nebula.renderOrder = -20;
+  nebula.frustumCulled = false;
+  scene.add(nebula);
+
+  const starUniforms = { uTime: { value: 0 }, uPixelRatio: { value: pixelRatio } };
+  function makeStars() {
+    const rand = mulberry32(2024);
+    const count = smallScreen ? 3200 : 5200;
+    const bright = 46;
+    const positions = new Float32Array((count + bright) * 3);
+    const colors = new Float32Array((count + bright) * 3);
+    const sizes = new Float32Array(count + bright);
+    const phases = new Float32Array(count + bright);
+    const spikes = new Float32Array(count + bright);
+    const palette = [[1, 1, 1], [0.78, 0.86, 1], [1, 0.9, 0.78], [0.86, 0.8, 1]];
+    for (let i = 0; i < count + bright; i++) {
+      const u = rand() * 2 - 1;
+      const t = rand() * Math.PI * 2;
+      const s = Math.sqrt(1 - u * u);
+      const radius = 2200;
+      positions.set([radius * s * Math.cos(t), radius * u, radius * s * Math.sin(t)], i * 3);
+      const c = palette[Math.floor(rand() * palette.length)];
+      const isBright = i >= count;
+      const intensity = isBright ? 1 : 0.35 + Math.pow(rand(), 2.2) * 0.75;
+      colors.set([c[0] * intensity, c[1] * intensity, c[2] * intensity], i * 3);
+      sizes[i] = isBright ? 16 + rand() * 18 : 1.2 + Math.pow(rand(), 3) * 2.6;
+      phases[i] = rand();
+      spikes[i] = isBright ? 1 : 0;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geometry.setAttribute('aSpike', new THREE.BufferAttribute(spikes, 1));
+    const material = new THREE.ShaderMaterial({
+      uniforms: starUniforms,
+      vertexShader: /* glsl */ `
+        attribute vec3 aColor; attribute float aSize; attribute float aPhase; attribute float aSpike;
+        uniform float uTime; uniform float uPixelRatio;
+        varying vec3 vColor; varying float vSpike; varying float vTwinkle;
+        void main(){
+          vColor=aColor; vSpike=aSpike;
+          vTwinkle=0.72+0.28*sin(uTime*(0.5+aPhase*1.8)+aPhase*40.0);
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+          gl_PointSize=aSize*uPixelRatio;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vColor; varying float vSpike; varying float vTwinkle;
+        void main(){
+          vec2 p=gl_PointCoord*2.0-1.0;
+          float d=dot(p,p);
+          float core=exp(-d*(vSpike>0.5?26.0:6.0));
+          float spikes=0.0;
+          if(vSpike>0.5){
+            spikes=(exp(-abs(p.x)*34.0)*exp(-abs(p.y)*3.0)+exp(-abs(p.y)*34.0)*exp(-abs(p.x)*3.0))*0.7;
+          }
+          float a=(core+spikes)*vTwinkle;
+          if(a<0.01) discard;
+          gl_FragColor=vec4(vColor*a,1.0);
+        }`,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+    });
+    const points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    points.renderOrder = -10;
+    return points;
+  }
+  scene.add(makeStars());
+
+  /* ---------- Luces (para las lunas) ---------- */
+  const sunLight = new THREE.DirectionalLight(0xfff1df, 2.7);
+  sunLight.position.copy(SUN_DIR).multiplyScalar(300);
+  scene.add(sunLight);
+  scene.add(new THREE.AmbientLight(0x5a6a9a, 0.22));
+
+  /* ---------- Saturno ---------- */
+  const system = new THREE.Group();
+  system.rotation.set(0.1, 0, -0.2);
+  scene.add(system);
+
+  const viewUniforms = {
+    uSunV: { value: new THREE.Vector3() },
+    uCenterV: { value: new THREE.Vector3() },
+    uRingNV: { value: new THREE.Vector3() },
+    uRingIn: { value: RING_IN },
+    uRingOut: { value: RING_OUT },
+    uPlanetR: { value: R },
+    uRing: { value: ringTexture },
+  };
+
+  const planetMaterial = new THREE.ShaderMaterial({
+    uniforms: { ...viewUniforms, uMap: { value: planetTexture } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv; varying vec3 vNormalV; varying vec3 vViewPos;
+      void main(){
+        vUv=uv;
+        vec4 mv=modelViewMatrix*vec4(position,1.0);
+        vViewPos=mv.xyz;
+        vNormalV=normalize(normalMatrix*normal);
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap; uniform sampler2D uRing;
+      uniform vec3 uSunV; uniform vec3 uCenterV; uniform vec3 uRingNV;
+      uniform float uRingIn; uniform float uRingOut;
+      varying vec2 vUv; varying vec3 vNormalV; varying vec3 vViewPos;
+      void main(){
+        vec3 N=normalize(vNormalV);
+        vec3 V=normalize(-vViewPos);
+        vec3 L=normalize(uSunV);
+        vec3 albedo=pow(texture2D(uMap,vUv).rgb,vec3(2.2));
+        float ndl=dot(N,L);
+        float diffuse=max((ndl+0.06)/1.06,0.0);
+        diffuse=pow(diffuse,0.9);
+        // sombra de los anillos sobre el planeta
+        float shadow=1.0;
+        float denom=dot(L,uRingNV);
+        if(abs(denom)>1e-4){
+          float t=dot(uCenterV-vViewPos,uRingNV)/denom;
+          if(t>0.0){
+            vec3 hit=vViewPos+L*t;
+            float r=length(hit-uCenterV);
+            float rr=(r-uRingIn)/(uRingOut-uRingIn);
+            if(rr>0.0&&rr<1.0){ shadow=1.0-texture2D(uRing,vec2(rr,0.5)).a*0.82; }
+          }
+        }
+        float mu=max(dot(N,V),0.0);
+        float limb=0.52+0.48*pow(mu,0.45);
+        vec3 col=albedo*diffuse*shadow*limb*1.55;
+        col+=albedo*vec3(0.018,0.02,0.03);
+        float rim=pow(1.0-mu,3.2)*smoothstep(-0.15,0.55,ndl);
+        col+=vec3(1.0,0.88,0.66)*rim*0.42;
+        gl_FragColor=vec4(col,1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(R, 160, 96), planetMaterial);
+  planet.scale.y = OBLATE;
+  system.add(planet);
+
+  const atmosphere = new THREE.Mesh(
+    new THREE.SphereGeometry(R * 1.025, 96, 48),
+    new THREE.ShaderMaterial({
+      uniforms: { uSunV: viewUniforms.uSunV },
+      vertexShader: /* glsl */ `
+        varying vec3 vNormalV; varying vec3 vViewPos;
+        void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); vViewPos=mv.xyz; vNormalV=normalize(normalMatrix*normal); gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunV; varying vec3 vNormalV; varying vec3 vViewPos;
+        void main(){
+          vec3 N=normalize(vNormalV); vec3 V=normalize(-vViewPos);
+          float fres=pow(1.0-abs(dot(N,V)),5.0);
+          float lit=smoothstep(-0.25,0.6,dot(N,normalize(uSunV)));
+          gl_FragColor=vec4(vec3(1.0,0.86,0.62)*fres*lit*0.55,1.0);
+        }`,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  atmosphere.scale.y = OBLATE;
+  system.add(atmosphere);
+
+  const planetGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd9a8, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+  planetGlow.scale.setScalar(R * 6.5);
+  planetGlow.renderOrder = -5;
+  system.add(planetGlow);
+
+  const ringGeometry = new THREE.RingGeometry(RING_IN, RING_OUT, 256, 6);
+  ringGeometry.rotateX(-Math.PI / 2);
+  const ringMaterial = new THREE.ShaderMaterial({
+    uniforms: viewUniforms,
+    vertexShader: /* glsl */ `
+      varying vec3 vViewPos; varying float vR;
+      void main(){
+        vR=length(position.xz);
+        vec4 mv=modelViewMatrix*vec4(position,1.0);
+        vViewPos=mv.xyz;
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uRing; uniform vec3 uSunV; uniform vec3 uCenterV; uniform vec3 uRingNV;
+      uniform float uRingIn; uniform float uRingOut; uniform float uPlanetR;
+      varying vec3 vViewPos; varying float vR;
+      void main(){
+        float t=(vR-uRingIn)/(uRingOut-uRingIn);
+        vec4 prof=texture2D(uRing,vec2(t,0.5));
+        float dens=prof.a;
+        if(dens<0.004) discard;
+        vec3 L=normalize(uSunV); vec3 V=normalize(-vViewPos); vec3 N=normalize(uRingNV);
+        float sl=dot(N,L); float sv=dot(N,V);
+        float sameSide=step(0.0,sl*sv);
+        float litFace=0.32+0.9*pow(abs(sl),0.55);
+        float backLit=(1.0-dens)*0.75+0.07;
+        float illum=mix(backLit*0.6,litFace,sameSide);
+        // sombra de Saturno sobre los anillos
+        vec3 oc=vViewPos-uCenterV;
+        float b=dot(oc,L);
+        float shadow=1.0;
+        if(b<0.0){ float d=length(oc-L*b); shadow=mix(0.05,1.0,smoothstep(uPlanetR*0.9,uPlanetR*1.0,d)); }
+        float forward=pow(max(dot(-V,L),0.0),8.0)*(1.0-dens)*0.8;
+        vec3 col=prof.rgb*(illum*shadow*1.12+forward);
+        float opacity=1.0-pow(1.0-min(dens,0.97),1.0/max(abs(sv),0.07));
+        gl_FragColor=vec4(col,opacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const rings = new THREE.Mesh(ringGeometry, ringMaterial);
+  system.add(rings);
+
+  /* ---------- Lunas y estrellas de las cartas ---------- */
+  const moonGeometry = new THREE.SphereGeometry(1, 48, 32);
+  const starCoreGeometry = new THREE.SphereGeometry(0.5, 24, 16);
+  const bodies = new Map();
+  const GOLD = new THREE.Color('#edc98f');
+
+  function orbitRange() {
+    return state.portrait ? [25.5, 37] : [30, 62];
+  }
+  function bodyScale() {
+    return state.portrait ? 1.3 : 1;
+  }
+
+  function orbitRadius(body) {
+    const [min, max] = orbitRange();
+    return min + body.u * (max - min);
+  }
+
+  function buildOrbitLine(body) {
+    const a = orbitRadius(body);
+    const points = [];
+    for (let i = 0; i <= 160; i++) {
+      const t = (i / 160) * Math.PI * 2;
+      points.push(new THREE.Vector3(Math.cos(t) * a, 0, Math.sin(t) * a));
+    }
+    if (body.line) {
+      body.line.geometry.dispose();
+      body.line.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    } else {
+      body.line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(points),
+        new THREE.LineBasicMaterial({ transparent: true, opacity: 0.12, depthWrite: false }),
+      );
+      body.pivot.add(body.line);
+    }
+    body.a = a;
+    body.omega = 0.05 * Math.pow(30 / (state.portrait ? a * 1.1 : a), 1.5);
+  }
+
+  function createBody(item) {
+    const rand = mulberry32(hashString(item.key));
+    const body = {
+      key: item.key,
+      type: item.type,
+      u: rand(),
+      phase: rand() * Math.PI * 2,
+      size: 0.82 + rand() * 0.42,
+      spin: 0.1 + rand() * 0.25,
+      twinkle: rand() * 10,
+      selected: false,
+      selectAmount: 0,
+      el: null,
+      lastStyle: { transform: '', z: '', hit: '', occluded: null },
+    };
+    body.pivot = new THREE.Object3D();
+    body.pivot.rotation.order = 'YXZ';
+    body.pivot.rotation.set((rand() - 0.5) * 0.36, rand() * Math.PI * 2, 0);
+    system.add(body.pivot);
+
+    body.anchor = new THREE.Group();
+    body.pivot.add(body.anchor);
+
+    if (item.type === 'star') {
+      body.coreMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      body.core = new THREE.Mesh(starCoreGeometry, body.coreMaterial);
+      body.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      body.spikes = new THREE.Sprite(new THREE.SpriteMaterial({ map: spikeTexture, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.9 }));
+      body.anchor.add(body.core, body.glow, body.spikes);
+      body.radius = 1.1;
+    } else {
+      body.material = new THREE.MeshStandardMaterial({ map: moonTexture, roughness: 0.96, metalness: 0 });
+      body.mesh = new THREE.Mesh(moonGeometry, body.material);
+      body.mesh.rotation.z = (rand() - 0.5) * 0.6;
+      body.anchor.add(body.mesh);
+      body.radius = 1.25 * body.size;
+    }
+
+    body.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture, color: GOLD, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    body.anchor.add(body.halo);
+    buildOrbitLine(body);
+    return body;
+  }
+
+  function updateBody(body, item) {
+    const color = new THREE.Color(item.color);
+    if (body.type === 'star') {
+      body.coreMaterial.color.copy(new THREE.Color(0xffffff).lerp(color, 0.25));
+      body.glow.material.color.copy(color);
+      body.spikes.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.4));
+    } else {
+      body.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.85));
+      body.material.emissive.copy(color).multiplyScalar(0.05);
+    }
+    body.line.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.55));
+    body.selected = !!item.selected;
+    if (body.el !== item.el) {
+      body.el = item.el;
+      body.lastStyle = { transform: '', z: '', hit: '', occluded: null };
+    }
+  }
+
+  function disposeBody(body) {
+    system.remove(body.pivot);
+    body.line.geometry.dispose();
+    body.line.material.dispose();
+    body.halo.material.dispose();
+    if (body.type === 'star') {
+      body.coreMaterial.dispose();
+      body.glow.material.dispose();
+      body.spikes.material.dispose();
+    } else {
+      body.material.dispose();
+    }
+  }
+
+  function setBodies(list) {
+    const seen = new Set();
+    for (const item of list) {
+      seen.add(item.key);
+      let body = bodies.get(item.key);
+      if (body && body.type !== item.type) {
+        disposeBody(body);
+        body = null;
+      }
+      if (!body) {
+        body = createBody(item);
+        bodies.set(item.key, body);
+      }
+      updateBody(body, item);
+    }
+    for (const [key, body] of bodies) {
+      if (!seen.has(key)) {
+        disposeBody(body);
+        bodies.delete(key);
+      }
+    }
+  }
+
+  /* ---------- Cámara y controles ---------- */
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.075;
+  controls.enablePan = false;
+  controls.rotateSpeed = 0.55;
+  controls.zoomSpeed = 0.9;
+  controls.minDistance = 22;
+  controls.maxDistance = 460;
+  controls.minPolarAngle = 0.12;
+  controls.maxPolarAngle = Math.PI - 0.12;
+  controls.autoRotateSpeed = 0.35;
+  controls.target.set(0, 0, 0);
+
+  function fitDistance() {
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2));
+    const aspect = state.width / state.height;
+    const [, maxOrbit] = orbitRange();
+    const halfWidth = state.portrait ? maxOrbit + 1.5 : maxOrbit + 6;
+    const halfHeight = state.portrait ? 40 : 36;
+    return clamp(Math.max(halfWidth / (tanHalf * aspect), halfHeight / tanHalf), 50, 420);
+  }
+  function defaultSpherical() {
+    return new THREE.Spherical(fitDistance(), state.portrait ? 0.98 : 1.2, -0.38);
+  }
+  function currentSpherical() {
+    return new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  }
+  function placeCamera(spherical) {
+    camera.position.setFromSpherical(spherical).add(controls.target);
+    camera.lookAt(controls.target);
+  }
+  function animateCamera(to, duration) {
+    const from = currentSpherical();
+    let dTheta = to.theta - from.theta;
+    dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
+    state.camAnim = { from, to: new THREE.Spherical(to.radius, to.phi, from.theta + dTheta), t: 0, duration };
+  }
+  function stepCamera(dt) {
+    const anim = state.camAnim;
+    if (!anim) return;
+    anim.t = Math.min(1, anim.t + dt / anim.duration);
+    const k = 1 - Math.pow(1 - anim.t, 3);
+    placeCamera(new THREE.Spherical(
+      THREE.MathUtils.lerp(anim.from.radius, anim.to.radius, k),
+      THREE.MathUtils.lerp(anim.from.phi, anim.to.phi, k),
+      THREE.MathUtils.lerp(anim.from.theta, anim.to.theta, k),
+    ));
+    if (anim.t >= 1) state.camAnim = null;
+  }
+  controls.addEventListener('start', () => {
+    state.camAnim = null;
+    if (!state.interacted) {
+      state.interacted = true;
+      document.body.classList.add('sky-interacted');
+    }
+  });
+
+  // Desplaza el encuadre sin deformar la escena: x > 0 mueve Saturno a la izquierda, y > 0 lo sube.
+  function applyProjection() {
+    const { width: w, height: h, shiftX: sx, shiftY: sy } = state;
+    if (Math.abs(sx) < 0.5 && Math.abs(sy) < 0.5) {
+      camera.clearViewOffset();
+      camera.fov = state.baseFov;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      return;
+    }
+    const fullW = w + 2 * Math.abs(sx);
+    const fullH = h + 2 * Math.abs(sy);
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2)) * (fullH / h)));
+    camera.setViewOffset(fullW, fullH, sx > 0 ? 2 * sx : 0, sy > 0 ? 2 * sy : 0, w, h);
+  }
+
+  const authGate = document.getElementById('authGate');
+  const authCard = authGate?.querySelector('.auth-card');
+  function shiftTargets() {
+    const { width: w, height: h } = state;
+    if (state.showcase && authGate && !authGate.hidden && authCard) {
+      // En la pantalla de acceso, Saturno se coloca en el espacio libre junto a la tarjeta.
+      const rect = authCard.getBoundingClientRect();
+      if (rect.top > h * 0.3) return [0, clamp(h / 2 - rect.top / 2, 0, h * 0.34)];
+      if (rect.right < w * 0.55) return [-clamp(rect.right / 2, 0, w * 0.3), 0];
+      return [0, 0];
+    }
+    if (state.drawerOpen && w >= 900) return [Math.min(220, w * 0.16), 0];
+    return [0, 0];
+  }
+
+  function resize() {
+    const w = Math.max(1, sceneHost.clientWidth);
+    const h = Math.max(1, sceneHost.clientHeight);
+    const wasPortrait = state.portrait;
+    state.width = w;
+    state.height = h;
+    state.portrait = w / h < 0.85;
+    state.baseFov = state.portrait ? 46 : 38;
+    renderer.setSize(w, h, false);
+    applyProjection();
+    if (wasPortrait !== state.portrait) for (const body of bodies.values()) buildOrbitLine(body);
+    if (!state.interacted) placeCamera(defaultSpherical());
+    else {
+      const current = currentSpherical();
+      current.radius = clamp(current.radius, controls.minDistance, controls.maxDistance);
+      placeCamera(current);
+    }
+  }
+  new ResizeObserver(resize).observe(sceneHost);
+  resize();
+  placeCamera(defaultSpherical());
+
+  /* ---------- Superposición HTML (botones accesibles sobre cada cuerpo) ---------- */
+  const worldPos = new THREE.Vector3();
+  const projected = new THREE.Vector3();
+  const rayDir = new THREE.Vector3();
+  const centerWorld = new THREE.Vector3();
+
+  function behindPlanet(cameraPos, target, distance, radius) {
+    rayDir.copy(target).sub(cameraPos).divideScalar(distance);
+    const ocx = cameraPos.x - centerWorld.x;
+    const ocy = cameraPos.y - centerWorld.y;
+    const ocz = cameraPos.z - centerWorld.z;
+    const b = ocx * rayDir.x + ocy * rayDir.y + ocz * rayDir.z;
+    const c = ocx * ocx + ocy * ocy + ocz * ocz - (R * 0.96) * (R * 0.96);
+    const disc = b * b - c;
+    if (disc < 0) return false;
+    const t = -b - Math.sqrt(disc);
+    return t > 0 && t < distance - radius * 0.4;
+  }
+
+  function updateOverlay() {
+    const { width: w, height: h } = state;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2));
+    centerWorld.setFromMatrixPosition(system.matrixWorld);
+    for (const body of bodies.values()) {
+      const el = body.el;
+      if (!el) continue;
+      body.anchor.getWorldPosition(worldPos);
+      const distance = worldPos.distanceTo(camera.position);
+      const radius = body.radius * body.anchor.scale.x;
+      const occluded = behindPlanet(camera.position, worldPos, distance, radius);
+      projected.copy(worldPos).project(camera);
+      const outside = projected.z > 1 || Math.abs(projected.x) > 1.25 || Math.abs(projected.y) > 1.25;
+      const x = (projected.x * 0.5 + 0.5) * w;
+      const y = (-projected.y * 0.5 + 0.5) * h;
+      const pxRadius = (radius / (distance * tanHalf)) * (h / 2);
+      const hit = Math.round(clamp(pxRadius * 2 + 16, 40, 120));
+      const transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+      const z = String(Math.max(1, 2000 - Math.round(distance * 2)));
+      const hidden = occluded || outside;
+      const last = body.lastStyle;
+      if (last.transform !== transform) { el.style.transform = transform; last.transform = transform; }
+      if (last.z !== z) { el.style.zIndex = z; last.z = z; }
+      if (last.hit !== hit) { el.style.setProperty('--hit', `${hit}px`); last.hit = hit; }
+      if (last.occluded !== hidden) { el.toggleAttribute('data-occluded', hidden); last.occluded = hidden; }
+    }
+  }
+
+  // Pausar las órbitas mientras se apunta o se enfoca una carta, para poder tocarla con calma.
+  moonsLayer.addEventListener('pointerover', (event) => { if (event.target.closest('.celestial-card')) state.hovering = true; });
+  moonsLayer.addEventListener('pointerout', (event) => {
+    if (!event.relatedTarget || !event.relatedTarget.closest?.('.celestial-card')) state.hovering = false;
+  });
+  moonsLayer.addEventListener('focusin', () => { state.hovering = true; });
+  moonsLayer.addEventListener('focusout', () => { state.hovering = false; });
+
+  /* ---------- Bucle de animación ---------- */
+  const view = new THREE.Matrix4();
+  let last = performance.now();
+  let perfFrames = 0;
+  let perfTime = 0;
+  let perfChecks = 0;
+
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    const reduce = reduceMotionQuery.matches;
+    const targetScale = state.motion && !reduce && !state.hovering ? 1 : 0;
+    state.timeScale += (targetScale - state.timeScale) * Math.min(1, dt * 4);
+    state.simTime += dt * state.timeScale;
+    if (!reduce) starUniforms.uTime.value += dt;
+
+    planet.rotation.y += dt * 0.035 * state.timeScale;
+
+    const scale = bodyScale();
+    for (const body of bodies.values()) {
+      const angle = body.phase + body.omega * state.simTime;
+      body.anchor.position.set(Math.cos(angle) * body.a, 0, Math.sin(angle) * body.a);
+      body.selectAmount += ((body.selected ? 1 : 0) - body.selectAmount) * Math.min(1, dt * 6);
+      const s = scale * (1 + 0.32 * body.selectAmount);
+      body.anchor.scale.setScalar(s);
+      if (body.type === 'star') {
+        const pulse = reduce ? 1 : 1 + 0.12 * Math.sin(starUniforms.uTime.value * 2.2 + body.twinkle);
+        body.glow.scale.setScalar(6.2 * body.size * pulse);
+        body.spikes.scale.setScalar(8.5 * body.size * pulse);
+        body.spikes.material.rotation += dt * 0.12 * state.timeScale;
+        body.core.scale.setScalar(body.size);
+      } else {
+        body.mesh.scale.setScalar(1.25 * body.size);
+        body.mesh.rotation.y += dt * body.spin * state.timeScale;
+      }
+      const haloPulse = reduce ? 1 : 1 + 0.06 * Math.sin(now / 420);
+      body.halo.scale.setScalar(body.radius * 3.6 * haloPulse);
+      body.halo.material.opacity = 0.85 * body.selectAmount;
+      body.line.material.opacity = 0.1 + 0.34 * body.selectAmount;
+    }
+
+    const [targetX, targetY] = shiftTargets();
+    const dx = targetX - state.shiftX;
+    const dy = targetY - state.shiftY;
+    if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) {
+      const k = Math.min(1, dt * 4);
+      state.shiftX += dx * k;
+      state.shiftY += dy * k;
+      applyProjection();
+    } else if (dx !== 0 || dy !== 0) {
+      state.shiftX = targetX;
+      state.shiftY = targetY;
+      applyProjection();
+    }
+
+    controls.autoRotate = state.showcase && !reduce;
+    if (state.camAnim) stepCamera(dt);
+    else controls.update(dt);
+
+    camera.updateMatrixWorld();
+    system.updateMatrixWorld();
+    view.copy(camera.matrixWorldInverse);
+    viewUniforms.uSunV.value.copy(SUN_DIR).transformDirection(view);
+    viewUniforms.uCenterV.value.setFromMatrixPosition(system.matrixWorld).applyMatrix4(view);
+    viewUniforms.uRingNV.value.set(0, 1, 0).transformDirection(system.matrixWorld).transformDirection(view);
+
+    renderer.render(scene, camera);
+    updateOverlay();
+
+    // Si el equipo va lento, bajar la resolución para que todo siga fluido.
+    if (perfChecks < 2) {
+      perfFrames++;
+      perfTime += dt;
+      if (perfFrames >= 120) {
+        const avg = perfTime / perfFrames;
+        if (avg > 0.034 && pixelRatio > 1) {
+          pixelRatio = Math.max(1, pixelRatio - 0.5);
+          renderer.setPixelRatio(pixelRatio);
+          starUniforms.uPixelRatio.value = pixelRatio;
+          resize();
+        }
+        perfFrames = 0;
+        perfTime = 0;
+        perfChecks++;
+      }
+    }
+  }
+
+  /* ---------- Pérdida de contexto WebGL (por ejemplo, en móviles) ---------- */
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault();
+    renderer.setAnimationLoop(null);
+    ui.detachRenderer();
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    bakeTargets.forEach(renderBake);
+    ringTexture.needsUpdate = true;
+    ui.attachRenderer(api);
+    last = performance.now();
+    renderer.setAnimationLoop(frame);
+  });
+
+  /* ---------- API para la interfaz ---------- */
+  const api = {
+    setBodies,
+    zoomBy(factor) {
+      const to = currentSpherical();
+      to.radius = clamp(to.radius * factor, controls.minDistance, controls.maxDistance);
+      animateCamera(to, 0.45);
+    },
+    recenter() {
+      animateCamera(defaultSpherical(), 0.9);
+    },
+    setMotion(on) {
+      state.motion = !!on;
+    },
+    setDrawerOpen(open) {
+      state.drawerOpen = !!open;
+    },
+    setShowcase(on) {
+      state.showcase = !!on;
+    },
+  };
+
+  renderer.setAnimationLoop(frame);
+  ui.attachRenderer(api);
+}
