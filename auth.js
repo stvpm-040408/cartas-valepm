@@ -250,7 +250,10 @@
   const initialMode = new URLSearchParams(location.search).get('modo') === 'registro' ? 'signup' : 'login';
   setMode(initialMode);
   client.auth.getSession().then(({ data }) => {
-    if (data.session && !recoveryMode) openWorkspace(data.session);
+    if (initialMode === 'signup') {
+      document.body.classList.remove('signed-in');
+      $('authGate').hidden = false;
+    } else if (data.session && !recoveryMode) openWorkspace(data.session);
     else if (!data.session) { document.body.classList.remove('signed-in'); $('authGate').hidden = false; }
   });
 })();
