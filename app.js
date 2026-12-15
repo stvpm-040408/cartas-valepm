@@ -132,6 +132,7 @@
   function openDrawer() {
     $('cardPanel').classList.add('open');
     $('cardPanel').setAttribute('aria-hidden', 'false');
+    document.body.classList.add('drawer-open');
     renderer3d?.setDrawerOpen(true);
   }
 
@@ -147,6 +148,7 @@
   function closeDrawer() {
     $('cardPanel').classList.remove('open');
     $('cardPanel').setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('drawer-open');
     state.composing = null;
     disarmRemove();
     renderer3d?.setDrawerOpen(false);
@@ -167,7 +169,8 @@
   function fillDetails(card) {
     const color = safeColor(card.color);
     $('letterSeal').style.setProperty('--seal', color);
-    $('sealGlyph').textContent = isStar(card) ? '✦' : '◐';
+    $('sealGlyph').textContent = isStar(card) ? '✦' : '';
+    $('sealGlyph').classList.toggle('glyph-moon', !isStar(card));
     const at = state.cards.indexOf(card);
     $('letterPosition').textContent = `${at + 1} de ${state.cards.length}`;
     $('prevCard').disabled = state.cards.length < 2;
@@ -324,6 +327,15 @@
     $('noteCount').textContent = String($('note').value.length);
   }
 
+  function updateFileName() {
+    const file = $('cardImage').files[0];
+    const card = state.composing === 'edit' ? state.cards[state.selected] : null;
+    const keeping = !!card?.image_path && !$('removeImage').checked;
+    $('cardImageName').textContent = file ? file.name : keeping ? 'Foto actual guardada' : 'Ninguna foto elegida';
+    $('cardImageButton').textContent = file || keeping ? 'Cambiar foto' : 'Elegir foto';
+    $('cardImagePick').classList.toggle('has-file', !!file);
+  }
+
   function clearComposer() {
     $('name').value = '';
     $('note').value = '';
@@ -336,6 +348,7 @@
     releasePreviewUrl();
     setPreview(null);
     updateNoteCount();
+    updateFileName();
     say('actionMessage', '');
   }
 
@@ -354,6 +367,7 @@
       setPreview(card.image_url || null);
       updateNoteCount();
     }
+    updateFileName();
     $('composerHeading').textContent = mode === 'new' ? 'Crear una carta nueva' : 'Editar esta carta';
     $('panelEyebrow').textContent = mode === 'new' ? 'NUEVA CARTA' : 'EDITANDO CARTA';
     $('add').hidden = mode !== 'new';
@@ -451,7 +465,7 @@
     if (knownIds && state.user) {
       const arrivals = state.cards.filter((card) => card.id && !knownIds.has(card.id) && card.author_id !== state.user.id);
       arrivals.forEach((card) => {
-        toast(`${isStar(card) ? '✦ Nueva estrella' : '◐ Nueva luna'} en el cielo: «${card.name}»`, {
+        toast(`${isStar(card) ? '✦ Nueva estrella' : '☾ Nueva luna'} en el cielo: «${card.name}»`, {
           label: 'Abrir',
           run: () => {
             const at = state.cards.findIndex((c) => c.id === card.id);
@@ -566,6 +580,7 @@
       const card = state.composing === 'edit' ? state.cards[state.selected] : null;
       setPreview(card?.image_url || null);
     }
+    updateFileName();
   });
   $('removeImage').addEventListener('change', () => {
     if ($('removeImage').checked) {
@@ -576,6 +591,7 @@
       const card = state.cards[state.selected];
       setPreview(card?.image_url || null);
     }
+    updateFileName();
   });
   $('cardArtwork').addEventListener('error', () => { $('cardArtwork').hidden = true; });
 

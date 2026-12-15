@@ -961,12 +961,14 @@ function startSaturn() {
     labelBoxes.length = 0;
     const narrow = state.width < 760;
     const margin = 8;
+    // Con el panel abierto en pantallas anchas, el borde útil termina donde empieza el panel.
+    const right = !narrow && state.drawerOpen ? state.width - 18 - Math.min(400, state.width - 28) - margin : state.width - margin;
     for (const item of visibleBodies) {
       // Ancho aproximado de la etiqueta (DM Mono es monoespaciada) para evitar choques y bordes.
       const labelW = Math.min(narrow ? 104 : 142, (item.body.nameLength || 8) * (narrow ? 5.2 : 6.1) + 18);
       // Mantener la etiqueta dentro de la pantalla cuando la luna está cerca del borde.
       const left = item.x - labelW / 2;
-      const lx = Math.round(left < margin ? margin - left : (left + labelW > state.width - margin ? state.width - margin - (left + labelW) : 0));
+      const lx = Math.round(left < margin ? margin - left : (left + labelW > right && item.x < right ? right - (left + labelW) : 0));
       if (item.body.lastStyle.lx !== lx) {
         item.body.el.style.setProperty('--lx', `${lx}px`);
         item.body.lastStyle.lx = lx;

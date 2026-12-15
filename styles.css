@@ -103,6 +103,9 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .letter-head{display:flex;align-items:center;gap:14px;margin-bottom:6px}
 .letter-seal{--seal:#d9b38c;flex:none;width:48px;height:48px;display:grid;place-items:center;border-radius:50%;color:#1a1410;font-size:20px;background:radial-gradient(circle at 32% 28%,color-mix(in srgb,var(--seal),white 45%) 0,var(--seal) 45%,color-mix(in srgb,var(--seal),#120c08 45%) 100%);box-shadow:0 0 0 1px #ffffff22,0 0 0 5px color-mix(in srgb,var(--seal),transparent 82%),0 8px 24px color-mix(in srgb,var(--seal),transparent 70%),inset 0 -3px 6px #0005}
 .letter-seal span{font-size:22px;line-height:1;text-shadow:0 1px 0 #fff6;opacity:.8}
+/* Media luna dibujada con CSS: nítida en cualquier teléfono, sin depender de fuentes */
+.glyph-moon{display:inline-block;width:.78em;height:.78em;border-radius:50%;box-shadow:inset .24em -.04em 0 0 currentColor;transform:rotate(-18deg);vertical-align:-.08em}
+.letter-seal .glyph-moon{width:20px;height:20px;box-shadow:inset 6px -1px 0 0 #2a1e14;opacity:.72;text-shadow:none}
 .detail-title{font-family:var(--serif);font-size:40px;line-height:1.02;letter-spacing:-.01em;margin:16px 0 18px;font-weight:600;color:#fbf3e4;overflow-wrap:anywhere}
 .detail-owner{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:6px;color:#e9d5b2;font:9px 'DM Mono',monospace;text-transform:uppercase;letter-spacing:.08em}
 .owner-sep{color:#6f7b8c}
@@ -121,14 +124,20 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .drawer-actions{display:flex;gap:8px;margin-top:15px}
 .drawer-actions button{flex:1}
 .composer h3{margin:0 0 13px;font-size:13px}
-.field{margin:12px 0}
+.field{position:relative;margin:12px 0}
 .field label,.field-label{display:flex;justify-content:space-between;gap:8px;margin:0 0 6px;color:#aab4c2;font:9px 'DM Mono',monospace;letter-spacing:.1em;text-transform:uppercase}
 .field-count{color:#7f8b9b;letter-spacing:.04em}
 .field input,.field textarea{width:100%;border:1px solid #ffffff24;border-radius:9px;background:#070c14;color:var(--ink);padding:11px 12px;font-size:16px;outline:none}
 @media (min-width:761px){.field input,.field textarea{font-size:12px}}
 .field input:focus,.field textarea:focus{border-color:#edc98f88}
 .field textarea{resize:vertical;min-height:120px;line-height:1.6}
-.field input[type=file]{padding:9px;font-size:11px}
+.field .file-input{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);border:0;white-space:nowrap}
+.field .file-pick{display:flex;align-items:center;justify-content:flex-start;gap:10px;min-height:42px;margin:0;padding:5px 12px 5px 5px;border:1px dashed #ffffff2e;border-radius:9px;background:#070c14;color:#9aa6b6;font:12px Manrope,system-ui,sans-serif;letter-spacing:0;text-transform:none;cursor:pointer;transition:border-color .2s,background .2s}
+.field .file-pick:hover{border-color:#edc98f88;background:#0b111b}
+.field .file-input:focus-visible+.file-pick{outline:2px solid var(--gold);outline-offset:2px}
+.file-pick-button{flex:none;padding:7px 12px;border:1px solid #edc98f55;border-radius:7px;background:#edc98f14;color:#f3d7a8;font-weight:700;font-size:11px}
+.file-pick-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-pick.has-file .file-pick-name{color:var(--ink)}
 .field-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}
 .field input[type=color]{width:48px;height:40px;padding:3px}
 .field .check-row{display:flex;justify-content:flex-start;align-items:center;gap:8px;margin:10px 0 0;text-transform:none;letter-spacing:.02em;font:11px Manrope,system-ui,sans-serif;color:#d5dce6;cursor:pointer}
@@ -235,6 +244,7 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
   .empty-sky{bottom:calc(80px + var(--safe-b));width:calc(100vw - 120px)}
   .drawer{top:calc(62px + var(--safe-t));right:8px;bottom:8px;width:calc(100vw - 16px)}
   .drawer-body{padding:17px}
+  .drawer-open .drag-hint,.drawer-open .scene-controls,.drawer-open .live-status{opacity:0;visibility:hidden}
   .detail-title{font-size:34px}
   .detail-note{font-size:19px}
   .toast-stack{top:calc(96px + var(--safe-t))}
