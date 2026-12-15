@@ -43,6 +43,13 @@ button:disabled{cursor:progress;opacity:.6}
 .three-ready .celestial-name{position:absolute;left:50%;top:100%;transform:translate(calc(-50% + var(--lx,0px)),4px);margin-top:-4px;padding:3px 8px 3px;border:1px solid #ffffff14;border-radius:999px;background:#060912b8;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);color:#e9e5dc;text-shadow:none;line-height:1.25}
 .three-ready .celestial-card:hover .celestial-name,.three-ready .celestial-card:focus-visible .celestial-name,.three-ready .celestial-card.selected .celestial-name{transform:translate(calc(-50% + var(--lx,0px)),0)}
 .three-ready .celestial-card.selected .celestial-name{border-color:#e8c48c66;background:#120e09d0}
+/* Carta de la otra cuenta que todavía no se ha abierto */
+.celestial-card.unread .celestial-name:before{content:"";display:inline-block;width:5px;height:5px;margin:0 6px 1px 0;border-radius:50%;background:var(--gold);box-shadow:0 0 6px var(--gold);vertical-align:middle;animation:unreadPulse 2.4s ease-in-out infinite}
+.three-ready .celestial-card.unread .celestial-name{opacity:1;border-color:#edc98f5c;color:#f6dcae}
+@keyframes unreadPulse{50%{opacity:.35}}
+#openIndex{position:relative}
+#openIndex.has-unread:after{content:"";position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px #050812,0 0 10px var(--gold)}
+.index-new{flex:none;margin-left:auto;padding:3px 8px;border:1px solid #edc98f55;border-radius:999px;background:#edc98f1a;color:#f3d7a8;font:8px 'DM Mono',monospace;letter-spacing:.14em;text-transform:uppercase}
 .three-ready .celestial-name{opacity:.72}
 @media (hover:none){.three-ready .celestial-name{opacity:.86;font-size:9px;max-width:104px}}
 

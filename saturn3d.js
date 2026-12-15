@@ -725,6 +725,7 @@ function startSaturn() {
     body.line.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.55));
     body.selected = !!item.selected;
     body.nameLength = String(item.name || '').length;
+    body.unread = !!item.unread;
     if (body.el !== item.el) {
       body.el = item.el;
       body.lastStyle = { transform: '', z: '', hit: '', occluded: null };
@@ -957,7 +958,7 @@ function startSaturn() {
   }
   // Oculta los nombres que se encimarían (el más cercano a la cámara gana; el elegido siempre se ve).
   function layoutLabels() {
-    visibleBodies.sort((a, b) => (b.body.selected - a.body.selected) || (a.distance - b.distance));
+    visibleBodies.sort((a, b) => (b.body.selected - a.body.selected) || (b.body.unread - a.body.unread) || (a.distance - b.distance));
     labelBoxes.length = 0;
     const narrow = state.width < 760;
     const margin = 8;
@@ -965,7 +966,7 @@ function startSaturn() {
     const right = !narrow && state.drawerOpen ? state.width - 18 - Math.min(400, state.width - 28) - margin : state.width - margin;
     for (const item of visibleBodies) {
       // Ancho aproximado de la etiqueta (DM Mono es monoespaciada) para evitar choques y bordes.
-      const labelW = Math.min(narrow ? 104 : 142, (item.body.nameLength || 8) * (narrow ? 5.2 : 6.1) + 18);
+      const labelW = Math.min(narrow ? 104 : 142, (item.body.nameLength || 8) * (narrow ? 5.2 : 6.1) + 18 + (item.body.unread ? 11 : 0));
       // Mantener la etiqueta dentro de la pantalla cuando la luna está cerca del borde.
       const left = item.x - labelW / 2;
       const lx = Math.round(left < margin ? margin - left : (left + labelW > right && item.x < right ? right - (left + labelW) : 0));
@@ -978,7 +979,7 @@ function startSaturn() {
       const clash = labelBoxes.some((other) => overlaps(box, other))
         || visibleBodies.some((other) => other !== item && overlaps(box, other.disc));
       if (!clash) labelBoxes.push(box);
-      const hide = clash && !item.body.selected;
+      const hide = clash && !item.body.selected && !item.body.unread;
       if (item.body.lastStyle.labelHidden !== hide) {
         item.body.el.toggleAttribute('data-label-hidden', hide);
         item.body.lastStyle.labelHidden = hide;

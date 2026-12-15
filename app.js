@@ -17,6 +17,7 @@
     busy: false,
   };
   let knownIds = null; // para avisar cuando la otra cuenta agrega una carta
+  let seenIds = null; // cartas de la otra cuenta ya abiertas en este dispositivo
   const nodes = new Map();
   const handlers = {};
   let renderer3d = null;
@@ -46,6 +47,28 @@
   }
 
   /* ---------- Cuerpos celestes (botones sobre el cielo) ---------- */
+  /* ---------- Cartas nuevas sin abrir ---------- */
+  const seenStorageKey = () => `orbita:leidas:${state.user?.id}`;
+  function loadSeen() {
+    try {
+      const raw = state.user ? localStorage.getItem(seenStorageKey()) : null;
+      seenIds = raw ? new Set(JSON.parse(raw)) : null;
+    } catch {
+      seenIds = null;
+    }
+  }
+  function saveSeen() {
+    try { localStorage.setItem(seenStorageKey(), JSON.stringify([...seenIds].slice(-600))); } catch { /* sin almacenamiento */ }
+  }
+  function isUnread(card) {
+    return !!(seenIds && state.user && card?.id && card.author_id !== state.user.id && !seenIds.has(String(card.id)));
+  }
+  function markSeen(card) {
+    if (!isUnread(card)) return;
+    seenIds.add(String(card.id));
+    saveSeen();
+  }
+
   function renderBodies() {
     const host = $('moons');
     const seen = new Set();
@@ -71,9 +94,10 @@
         host.appendChild(el);
       }
       const selected = index === state.selected;
-      el.className = `celestial-card ${isStar(card) ? 'type-star' : 'type-moon'}${selected ? ' selected' : ''}`;
+      const unread = isUnread(card);
+      el.className = `celestial-card ${isStar(card) ? 'type-star' : 'type-moon'}${selected ? ' selected' : ''}${unread ? ' unread' : ''}`;
       el.style.setProperty('--body', safeColor(card.color));
-      el.setAttribute('aria-label', `${isStar(card) ? 'Abrir estrella' : 'Abrir luna'}: ${card.name}`);
+      el.setAttribute('aria-label', `${isStar(card) ? 'Abrir estrella' : 'Abrir luna'}: ${card.name}${unread ? ' (nueva, sin abrir)' : ''}`);
       if (selected) el.setAttribute('aria-current', 'true');
       else el.removeAttribute('aria-current');
       el.querySelector('.celestial-name').textContent = card.name;
@@ -85,6 +109,9 @@
       }
     }
     $('count').textContent = String(state.cards.length).padStart(2, '0');
+    const unreadCount = state.cards.filter(isUnread).length;
+    $('openIndex').classList.toggle('has-unread', unreadCount > 0);
+    $('openIndex').setAttribute('aria-label', unreadCount ? `Ver todas las cartas (${unreadCount} sin abrir)` : 'Ver todas las cartas');
     $('emptySky').hidden = !(state.user && state.loaded && state.cards.length === 0);
     if (renderer3d) {
       renderer3d.setBodies(state.cards.map((card, index) => ({
@@ -93,6 +120,7 @@
         color: safeColor(card.color),
         name: card.name,
         selected: index === state.selected,
+        unread: isUnread(card),
         el: nodes.get(keyOf(card, index)),
       })));
     } else {
@@ -208,6 +236,7 @@
   function select(index, { focus = true } = {}) {
     if (!state.cards[index]) return;
     state.selected = index;
+    markSeen(state.cards[index]);
     showDetails();
     renderBodies();
     if (focus) renderer3d?.focus(keyOf(state.cards[index], index));
@@ -248,6 +277,12 @@
       meta.textContent = `${card.tag || 'Recuerdo'} · ${ownerText(card)} · ${formatDate(card.created_at)}`;
       text.append(name, meta);
       button.append(glyph, text);
+      if (isUnread(card)) {
+        const badge = document.createElement('span');
+        badge.className = 'index-new';
+        badge.textContent = 'Nueva';
+        button.appendChild(badge);
+      }
       button.addEventListener('click', () => select(index));
       item.appendChild(button);
       list.appendChild(item);
@@ -475,6 +510,11 @@
       });
     }
     knownIds = ids;
+    if (state.user && !seenIds) {
+      // Primera vez en este dispositivo: lo que ya existía cuenta como leído.
+      seenIds = new Set(state.cards.filter((card) => card.id).map((card) => String(card.id)));
+      saveSeen();
+    }
     state.loaded = true;
     state.selected = previousKey ? state.cards.findIndex((card, index) => keyOf(card, index) === previousKey) : -1;
 
@@ -496,8 +536,10 @@
   }
 
   function setSession(session) {
+    const previousUser = state.user?.id;
     state.user = session?.user || null;
     state.role = session?.role || null;
+    if (state.user?.id !== previousUser) loadSeen();
     const signedIn = !!state.user;
     document.body.classList.toggle('signed-in', signedIn);
     $('signedEmail').textContent = state.user?.email || '';
