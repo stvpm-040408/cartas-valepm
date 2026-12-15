@@ -116,16 +116,27 @@
   }
 
   async function addCard() {
+    let imagePath = null;
     try {
       const content = draft();
-      const imagePath = await uploadImage($('cardImage').files[0]);
-      const { error } = await client.from('orbit_cards').insert({ ...content, author_id: user.id, image_path: imagePath });
+      $('add').disabled = true;
+      message('actionMessage', 'Guardando tu carta en la órbita…');
+      imagePath = await uploadImage($('cardImage').files[0]);
+      const { data: inserted, error } = await client.from('orbit_cards').insert({ ...content, author_id: user.id, image_path: imagePath }).select('id').single();
       if (error) throw error;
-      selected = cards.length;
-      clearComposer();
+      const newId = inserted.id;
       await loadCards();
+      selected = cards.findIndex((card) => card.id === newId);
+      if (selected < 0) selected = cards.length - 1;
+      show(selected);
+      clearComposer();
+      $('cardDetails').hidden = false;
+      $('cardComposer').hidden = true;
       $('local').textContent = 'CARTA AÑADIDA PARA LAS DOS';
-    } catch (error) { message('actionMessage', error.message || 'No se pudo guardar la carta.', true); }
+    } catch (error) {
+      if (imagePath) await client.storage.from('orbit-letters').remove([imagePath]);
+      message('actionMessage', error.message || 'No se pudo guardar la carta.', true);
+    } finally { $('add').disabled = false; }
   }
 
   async function updateCard() {
