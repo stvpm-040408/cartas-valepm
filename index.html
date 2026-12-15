@@ -38,7 +38,7 @@
     /* Use the original photographic Saturn scene; it stays clear while the sky is moved by dragging. */
     .app{background:#050812}
     .sky{background:#050812}
-    .pan-layer{inset:-3%;left:auto;top:auto;width:auto;height:auto;transform:translate3d(0,0,0);perspective:none;overflow:visible}
+    .pan-layer{inset:0;left:0;top:0;right:0;bottom:0;width:auto;height:auto;transform:translate3d(0,0,0);perspective:none;overflow:visible}
     .space-image{background:linear-gradient(180deg,#03071138,#03071108 46%,#03071134),url('saturn-space.png') center 55%/cover no-repeat;}
     .space-dust,.glow,.orbit-track,.saturn-caption{display:none!important}
     .saturn-system{left:50%;top:55%;width:min(46vw,520px);height:min(42vh,380px);transform:translate(-50%,-50%);transform-style:flat;z-index:4;filter:none;background:transparent}
@@ -52,9 +52,7 @@
       <div class="pan-layer" id="panLayer">
         <div class="space-image"></div><div class="space-dust"></div><div class="glow one"></div><div class="glow two"></div>
         <div class="orbit-track one"></div><div class="orbit-track two"></div><div class="orbit-track three"></div>
-        <div class="saturn-system" id="saturnSystem" role="img" aria-label="Saturno; arrástralo para desplazar el cielo" title="Arrastra Saturno para desplazar el cielo">
-          <div class="saturn-tilt" id="saturnTilt"><div class="saturn-ring saturn-ring-back"></div><div class="saturn-globe" id="saturnGlobe"></div><div class="saturn-ring saturn-ring-front"></div></div>
-        </div><div class="saturn-caption">SATURNO · ARRASTRA PARA EXPLORAR</div>
+        <div class="saturn-system" id="saturnSystem" role="img" aria-label="Saturno; arrástralo para desplazar el cielo" title="Arrastra Saturno para desplazar el cielo"></div>
         <div class="celestial-layer" id="moons"></div>
       </div>
     </div>
@@ -167,6 +165,6 @@
     show(0);
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=realistic-restored-4"></script>
+  <script src="auth.js?v=realistic-restored-5"></script>
 </body>
 </html>
