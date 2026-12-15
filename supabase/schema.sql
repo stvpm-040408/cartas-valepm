@@ -92,10 +92,13 @@ create table if not exists public.orbit_cards (
   note text not null check (char_length(btrim(note)) between 1 and 1200),
   tag text not null default 'Recuerdo' check (char_length(btrim(tag)) between 1 and 24),
   color text not null default '#d9b38c' check (color ~ '^#[0-9a-fA-F]{6}$'),
+  body_type text not null default 'moon' check (body_type in ('moon', 'star')),
   image_path text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.orbit_cards
+  add column if not exists body_type text not null default 'moon' check (body_type in ('moon', 'star'));
 alter table public.orbit_cards enable row level security;
 grant select, insert, update, delete on public.orbit_cards to authenticated;
 revoke all on public.orbit_cards from anon;

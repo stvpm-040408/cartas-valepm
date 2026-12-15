@@ -40,10 +40,10 @@
     cards = data || [];
     if (!cards.length && role === 'admin') {
       const starterCards = [
-        { name: 'Mi universo', note: 'Cada estrella me recuerda que, entre tantos mundos, siempre elegiría el tuyo.', tag: 'Cerca de ti', color: '#d9b38c' },
-        { name: 'Mi lugar seguro', note: 'Contigo hasta el silencio se siente como hogar.', tag: 'Hogar', color: '#d4a4a0' },
-        { name: 'Nuestro infinito', note: 'Si el universo se expande, que nos encuentre de la mano.', tag: 'Infinito', color: '#a9bfd1' },
-        { name: 'Un deseo', note: 'Que la vida nos regale muchos cielos para mirar juntos.', tag: 'Deseo', color: '#c7b6dd' },
+        { name: 'Mi universo', note: 'Cada estrella me recuerda que, entre tantos mundos, siempre elegiría el tuyo.', tag: 'Cerca de ti', color: '#d9b38c', body_type: 'moon' },
+        { name: 'Mi lugar seguro', note: 'Contigo hasta el silencio se siente como hogar.', tag: 'Hogar', color: '#d4a4a0', body_type: 'star' },
+        { name: 'Nuestro infinito', note: 'Si el universo se expande, que nos encuentre de la mano.', tag: 'Infinito', color: '#a9bfd1', body_type: 'moon' },
+        { name: 'Un deseo', note: 'Que la vida nos regale muchos cielos para mirar juntos.', tag: 'Deseo', color: '#c7b6dd', body_type: 'star' },
       ].map((card) => ({ ...card, author_id: user.id }));
       const { error: insertError } = await client.from('orbit_cards').insert(starterCards);
       if (insertError) throw insertError;
@@ -57,7 +57,10 @@
       return { ...card, image_url: data?.signedUrl || '' };
     }));
     cards = withImages;
-    if (cards.length) show(Math.min(Math.max(selected, 0), cards.length - 1));
+    if (cards.length) {
+      const keepPanelOpen = $('cardPanel').classList.contains('open');
+      show(Math.min(Math.max(selected, 0), cards.length - 1), keepPanelOpen);
+    }
     else { selected = -1; draw(); clearComposer(); }
     refreshPermissions();
   }
@@ -67,6 +70,8 @@
     $('note').value = '';
     $('tag').value = '';
     $('color').value = '#d9b38c';
+    $('bodyType').value = 'moon';
+    document.querySelectorAll('.type-choice').forEach((button) => button.classList.toggle('active', button.dataset.bodyType === 'moon'));
     $('cardImage').value = '';
     $('imagePreview').hidden = true;
     $('cardArtwork').hidden = true;
@@ -77,10 +82,18 @@
     const canEdit = !!card && (role === 'admin' || card.author_id === user?.id);
     $('update').hidden = !canEdit;
     $('remove').hidden = !canEdit;
-    $('newCard').hidden = false;
+    $('editSelected').hidden = !canEdit;
+    $('add').hidden = selected >= 0;
     $('adminTools').hidden = role !== 'admin';
     $('signedEmail').textContent = user?.email || '';
     $('roleLabel').textContent = role === 'admin' ? 'ADMINISTRACIÓN' : 'CUENTA COMPARTIDA';
+    if (card) {
+      const isOwner = card.author_id === user?.id;
+      $('ownerBadge').textContent = isOwner ? 'Tu carta' : role === 'admin' ? 'Carta de la otra cuenta' : 'Carta de Samuel';
+      $('permissionHint').textContent = role === 'admin'
+        ? 'Como administradora, puedes editar cualquier carta de la órbita.'
+        : isOwner ? 'Puedes editar esta carta cuando quieras. Los cambios aparecen para las dos.' : 'Puedes leer esta carta y crear las tuyas. Solo la persona administradora puede editarla.';
+    }
     $('local').textContent = 'SINCRONIZADO EN LA ÓRBITA';
   }
 
@@ -99,7 +112,7 @@
     const name = $('name').value.trim();
     const note = $('note').value.trim();
     if (!name || !note) throw new Error('Escribe un nombre y un mensaje para tu carta.');
-    return { name, note, tag: $('tag').value.trim() || 'Recuerdo', color: $('color').value };
+    return { name, note, tag: $('tag').value.trim() || 'Recuerdo', color: $('color').value, body_type: $('bodyType').value === 'star' ? 'star' : 'moon' };
   }
 
   async function addCard() {
@@ -111,7 +124,7 @@
       selected = cards.length;
       clearComposer();
       await loadCards();
-      message('actionMessage', 'Carta agregada. Ya aparece para los dos.');
+      $('local').textContent = 'CARTA AÑADIDA PARA LAS DOS';
     } catch (error) { message('actionMessage', error.message || 'No se pudo guardar la carta.', true); }
   }
 
@@ -126,7 +139,7 @@
       if (error) throw error;
       if (newImagePath && current.image_path) await client.storage.from('orbit-letters').remove([current.image_path]);
       await loadCards();
-      message('actionMessage', 'Carta actualizada para los dos.');
+      $('local').textContent = 'CAMBIOS GUARDADOS PARA LAS DOS';
     } catch (error) {
       if (newImagePath) await client.storage.from('orbit-letters').remove([newImagePath]);
       message('actionMessage', error.message || 'No se pudo actualizar la carta.', true);
@@ -142,7 +155,7 @@
       if (current.image_path) await client.storage.from('orbit-letters').remove([current.image_path]);
       selected = Math.max(0, selected - 1);
       await loadCards();
-      message('actionMessage', 'Carta retirada de la órbita.');
+      $('local').textContent = 'CARTA RETIRADA DEL CIELO';
     } catch (error) { message('actionMessage', error.message || 'No se pudo retirar la carta.', true); }
   }
 
@@ -161,6 +174,7 @@
     document.body.classList.add('signed-in');
     $('authGate').hidden = true;
     $('adminTools').hidden = role !== 'admin';
+    $('cardPanel').classList.remove('open');
     $('signedEmail').textContent = user.email || '';
     $('roleLabel').textContent = role === 'admin' ? 'ADMINISTRACIÓN' : 'CUENTA COMPARTIDA';
     selected = 0;
@@ -218,7 +232,6 @@
     $('authGate').hidden = false;
     setMode('login');
   });
-  $('newCard').addEventListener('click', () => { selected = -1; clearComposer(); $('name').focus(); refreshPermissions(); message('actionMessage', 'Carta nueva: escribe tu mensaje y ponla en órbita.'); });
   $('add').addEventListener('click', (event) => { event.preventDefault(); addCard(); });
   $('update').addEventListener('click', (event) => { event.preventDefault(); updateCard(); });
   $('remove').addEventListener('click', (event) => { event.preventDefault(); removeCard(); });
