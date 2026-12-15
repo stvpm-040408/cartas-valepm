@@ -481,7 +481,8 @@ function startSaturn() {
     points.renderOrder = -10;
     return points;
   }
-  scene.add(makeStars());
+  const starField = makeStars();
+  scene.add(starField);
 
   /* ---------- Luces (para las lunas) ---------- */
   const sunLight = new THREE.DirectionalLight(0xfff1df, 2.7);
@@ -634,6 +635,300 @@ function startSaturn() {
   const starCoreGeometry = new THREE.SphereGeometry(0.5, 24, 16);
   const bodies = new Map();
   const GOLD = new THREE.Color('#edc98f');
+  const CONSTELLATION_SIZE = 8;
+
+  /* ---------- Zonas lejanas: cinturón y constelaciones ----------
+     Las 12 cartas más nuevas orbitan cerca de Saturno con todo detalle. Las demás se dibujan
+     juntas en muy pocas llamadas de dibujo, así el cielo sigue fluido con cientos de cartas. */
+  const farUniforms = { uViewportH: { value: 1 }, uSunV: viewUniforms.uSunV, uTime: starUniforms.uTime };
+  const FAR_VS = /* glsl */ `
+    attribute vec3 aColor; attribute float aSize; attribute float aSel; attribute float aPhase;
+    uniform float uViewportH; uniform float uTime;
+    varying vec3 vColor; varying float vSel; varying float vFade; varying float vTw;
+    void main(){
+      vec4 mv=modelViewMatrix*vec4(position,1.0);
+      float dist=max(-mv.z,0.001);
+      float px=aSize*(1.0+0.45*aSel)*projectionMatrix[1][1]*uViewportH*0.5/dist;
+      gl_PointSize=clamp(px,3.0,180.0);
+      vColor=aColor; vSel=aSel;
+      vFade=smoothstep(5.0,16.0,dist);
+      vTw=0.82+0.18*sin(uTime*(1.1+aPhase)+aPhase*40.0);
+      gl_Position=projectionMatrix*mv;
+    }`;
+  const farMoonMaterial = new THREE.ShaderMaterial({
+    uniforms: farUniforms,
+    vertexShader: FAR_VS,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunV; varying vec3 vColor; varying float vSel; varying float vFade; varying float vTw;
+      void main(){
+        vec2 p=gl_PointCoord*2.0-1.0; p.y=-p.y;
+        float r2=dot(p,p);
+        if(r2>1.0||vFade<0.05) discard;
+        vec3 n=vec3(p,sqrt(1.0-r2));
+        float lit=max(dot(n,normalize(uSunV)),0.0);
+        float grain=0.9+0.1*sin(p.x*9.0+p.y*7.0)*sin(p.y*11.0-p.x*5.0);
+        vec3 col=vColor*(0.08+1.05*lit)*grain+vec3(1.0,0.86,0.6)*vSel*0.15;
+        gl_FragColor=vec4(col,1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const farStarMaterial = new THREE.ShaderMaterial({
+    uniforms: farUniforms,
+    vertexShader: FAR_VS,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor; varying float vSel; varying float vFade; varying float vTw;
+      void main(){
+        vec2 p=gl_PointCoord*2.0-1.0;
+        float d=dot(p,p);
+        float core=exp(-d*42.0);
+        float glow=exp(-d*7.5)*0.5;
+        float spikes=(exp(-abs(p.x)*30.0)*exp(-abs(p.y)*3.2)+exp(-abs(p.y)*30.0)*exp(-abs(p.x)*3.2))*0.5;
+        float a=(core*1.5+glow+spikes)*vFade*(vTw+vSel*0.3);
+        if(a<0.004) discard;
+        gl_FragColor=vec4(mix(vColor,vec3(1.0),min(core*0.9,1.0)),min(a,1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  // Las constelaciones giran muy despacio, como la bóveda del cielo.
+  const constellationGroup = new THREE.Group();
+  system.add(constellationGroup);
+  const beltLayer = { parent: system, moons: null, stars: null, moonBodies: [], starBodies: [] };
+  const constellationLayer = { parent: constellationGroup, moons: null, stars: null, moonBodies: [], starBodies: [] };
+  const FAR_LAYERS = [beltLayer, constellationLayer];
+  const constellationLines = new Map();
+  let farDirty = false;
+  let beltCount = 0;
+
+  function beltRange() {
+    return state.portrait ? [44, 68] : [70, 108];
+  }
+
+  // Polvo del cinturón: un anillo tenue que marca la zona aunque las cartas estén lejos.
+  const beltDust = (() => {
+    const rand = mulberry32(4242);
+    const count = smallScreen ? 1600 : 3000;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const t = rand() * Math.PI * 2;
+      const r = 1 + 0.54 * (rand() * 0.5 + rand() * 0.5);
+      positions.set([Math.cos(t) * r, (rand() - 0.5) * 0.05, Math.sin(t) * r], i * 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const dust = new THREE.Points(geometry, new THREE.PointsMaterial({
+      map: glowTexture, color: 0xcdb99a, size: 1.15, sizeAttenuation: true,
+      transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    dust.frustumCulled = false;
+    dust.renderOrder = 4;
+    dust.visible = false;
+    system.add(dust);
+    return dust;
+  })();
+
+  // Forma fija de cada constelación (8 estrellas unidas como un trazo).
+  const shapeCache = new Map();
+  function constellationShape(group) {
+    if (shapeCache.has(group)) return shapeCache.get(group);
+    const rand = mulberry32(hashString(`constelacion:${group}`));
+    const flat = [];
+    let x = 0;
+    let y = 0;
+    let angle = rand() * Math.PI * 2;
+    for (let s = 0; s < CONSTELLATION_SIZE; s++) {
+      flat.push([x, y]);
+      angle += (rand() - 0.5) * 2.0;
+      const step = 24 + rand() * 18;
+      x += Math.cos(angle) * step;
+      y += Math.sin(angle) * step;
+    }
+    const mx = flat.reduce((sum, p) => sum + p[0], 0) / flat.length;
+    const my = flat.reduce((sum, p) => sum + p[1], 0) / flat.length;
+    // Que ninguna constelación mida más de ~85 de radio: así no invade a sus vecinas.
+    const reach = Math.max(...flat.map(([px, py]) => Math.hypot(px - mx, py - my)));
+    const fit = reach > 85 ? 85 / reach : 1;
+    // Cuadrícula fija en el cielo: 24 lugares por capa (12 alrededor × 2 alturas), repartidos
+    // para que las primeras constelaciones queden separadas entre sí.
+    const shell = Math.floor(group / 24);
+    const place = group % 24;
+    const row = place % 2;
+    const column = ((place >> 1) * 5) % 12;
+    const theta = column * (Math.PI / 6) + row * (Math.PI / 12) + shell * 0.21 + 0.6;
+    const elev = (row ? 0.4 : -0.06) + (rand() - 0.5) * 0.08;
+    const radius = 440 + shell * 150 + rand() * 30;
+    const dir = new THREE.Vector3(Math.cos(elev) * Math.sin(theta), Math.sin(elev), Math.cos(elev) * Math.cos(theta));
+    const t1 = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    const t2 = dir.clone().cross(t1).normalize();
+    const points = flat.map(([px, py]) => dir.clone().multiplyScalar(radius).addScaledVector(t1, (px - mx) * fit).addScaledVector(t2, (py - my) * fit));
+    const edges = [];
+    for (let s = 0; s < CONSTELLATION_SIZE - 1; s++) edges.push([s, s + 1]);
+    if (rand() < 0.6) edges.push([1, 4 + Math.floor(rand() * 3)]);
+    const shape = { points, edges, radius };
+    shapeCache.set(group, shape);
+    return shape;
+  }
+
+  function buildFarPoints(layer, kind, list) {
+    const old = layer[kind];
+    if (old) {
+      layer.parent.remove(old);
+      old.geometry.dispose();
+    }
+    layer[kind] = null;
+    if (!list.length) return;
+    const n = list.length;
+    const positions = new Float32Array(n * 3);
+    const colors = new Float32Array(n * 3);
+    const sizes = new Float32Array(n);
+    const selected = new Float32Array(n);
+    const phases = new Float32Array(n);
+    const white = new THREE.Color(0xffffff);
+    const tint = new THREE.Color();
+    list.forEach((body, i) => {
+      body.anchor.position.toArray(positions, i * 3);
+      tint.copy(white).lerp(body.color, kind === 'stars' ? 0.45 : 0.8);
+      colors.set([tint.r, tint.g, tint.b], i * 3);
+      sizes[i] = (kind === 'stars' ? 7.2 : 2.5) * body.size * body.zoneScale;
+      phases[i] = body.twinkle % 1;
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute('aSel', new THREE.BufferAttribute(selected, 1).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    const points = new THREE.Points(geometry, kind === 'stars' ? farStarMaterial : farMoonMaterial);
+    points.frustumCulled = false;
+    points.renderOrder = kind === 'stars' ? 6 : -1;
+    layer.parent.add(points);
+    layer[kind] = points;
+  }
+
+  function rebuildConstellationLines() {
+    for (const entry of constellationLines.values()) {
+      constellationGroup.remove(entry.line);
+      entry.line.geometry.dispose();
+      entry.line.material.dispose();
+    }
+    constellationLines.clear();
+    const groups = new Map();
+    for (const body of bodies.values()) {
+      if (!body.far || body.zone !== 'constellation') continue;
+      if (!groups.has(body.group)) groups.set(body.group, []);
+      groups.get(body.group)[body.slot] = body;
+    }
+    for (const [group, members] of groups) {
+      const shape = constellationShape(group);
+      const points = [];
+      for (const [a, b] of shape.edges) if (members[a] && members[b]) points.push(shape.points[a], shape.points[b]);
+      if (!points.length) continue;
+      const line = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(points),
+        new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.16, depthWrite: false }),
+      );
+      line.renderOrder = 5;
+      constellationGroup.add(line);
+      constellationLines.set(group, { line, members: members.filter(Boolean) });
+    }
+  }
+
+  function rebuildFar() {
+    farDirty = false;
+    for (const layer of FAR_LAYERS) {
+      layer.moonBodies = [];
+      layer.starBodies = [];
+    }
+    for (const body of bodies.values()) {
+      if (!body.far) continue;
+      const layer = body.zone === 'belt' ? beltLayer : constellationLayer;
+      (body.type === 'star' ? layer.starBodies : layer.moonBodies).push(body);
+    }
+    for (const layer of FAR_LAYERS) {
+      buildFarPoints(layer, 'moons', layer.moonBodies);
+      buildFarPoints(layer, 'stars', layer.starBodies);
+    }
+    rebuildConstellationLines();
+    beltCount = beltLayer.moonBodies.length + beltLayer.starBodies.length;
+  }
+
+  function updateFarBuffers() {
+    for (const layer of FAR_LAYERS) {
+      for (const kind of ['moons', 'stars']) {
+        const points = layer[kind];
+        if (!points) continue;
+        const list = kind === 'moons' ? layer.moonBodies : layer.starBodies;
+        const pos = points.geometry.attributes.position;
+        const sel = points.geometry.attributes.aSel;
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i].anchor.position;
+          pos.array[i * 3] = p.x;
+          pos.array[i * 3 + 1] = p.y;
+          pos.array[i * 3 + 2] = p.z;
+          sel.array[i] = list[i].selectAmount;
+        }
+        pos.needsUpdate = true;
+        sel.needsUpdate = true;
+      }
+    }
+  }
+
+  // Un solo halo dorado para la carta lejana elegida.
+  const farHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture, color: GOLD, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  farHalo.renderOrder = 7;
+  scene.add(farHalo);
+
+  function setBeltOrbit(body) {
+    const [min, max] = beltRange();
+    body.a = min + body.u * (max - min);
+    body.omega = 0.05 * Math.pow(30 / body.a, 1.5);
+  }
+
+  function createFarBody(item) {
+    const rand = mulberry32(hashString(item.key));
+    const body = {
+      key: item.key,
+      type: item.type,
+      zone: item.zone,
+      group: item.group || 0,
+      slot: item.slot || 0,
+      far: true,
+      u: rand(),
+      phase: rand() * Math.PI * 2,
+      size: 0.82 + rand() * 0.42,
+      twinkle: rand() * 10,
+      selected: false,
+      selectAmount: 0,
+      blend: 1,
+      color: new THREE.Color(),
+      colorHex: '',
+      el: null,
+      lastStyle: { transform: '', z: '', hit: '', occluded: null },
+    };
+    body.anchor = new THREE.Object3D();
+    if (item.zone === 'belt') {
+      const euler = new THREE.Euler((rand() - 0.5) * 0.2, rand() * Math.PI * 2, 0, 'YXZ');
+      body.e1 = new THREE.Vector3(1, 0, 0).applyEuler(euler);
+      body.e2 = new THREE.Vector3(0, 0, 1).applyEuler(euler);
+      body.lift = (rand() - 0.5) * 2.5;
+      body.zoneScale = 0.62;
+      setBeltOrbit(body);
+      system.add(body.anchor);
+    } else {
+      body.home = constellationShape(body.group).points[body.slot % CONSTELLATION_SIZE].clone();
+      body.anchor.position.copy(body.home);
+      body.zoneScale = 2.5;
+      constellationGroup.add(body.anchor);
+    }
+    body.radius = (item.type === 'star' ? 1.1 : 1.25 * body.size) * body.zoneScale;
+    farDirty = true;
+    return body;
+  }
 
   function orbitRange() {
     return state.portrait ? [25.5, 37] : [30, 62];
@@ -669,10 +964,16 @@ function startSaturn() {
   }
 
   function createBody(item) {
+    if (item.zone && item.zone !== 'near') return createFarBody(item);
     const rand = mulberry32(hashString(item.key));
     const body = {
       key: item.key,
       type: item.type,
+      zone: 'near',
+      group: 0,
+      slot: 0,
+      far: false,
+      blend: 1,
       u: rand(),
       phase: rand() * Math.PI * 2,
       size: 0.82 + rand() * 0.42,
@@ -714,7 +1015,13 @@ function startSaturn() {
 
   function updateBody(body, item) {
     const color = new THREE.Color(item.color);
-    if (body.type === 'star') {
+    if (body.far) {
+      if (body.colorHex !== item.color) {
+        body.colorHex = item.color;
+        body.color.copy(color);
+        farDirty = true;
+      }
+    } else if (body.type === 'star') {
       body.coreMaterial.color.copy(new THREE.Color(0xffffff).lerp(color, 0.25));
       body.glow.material.color.copy(color);
       body.spikes.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.4));
@@ -722,7 +1029,7 @@ function startSaturn() {
       body.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.85));
       body.material.emissive.copy(color).multiplyScalar(0.05);
     }
-    body.line.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.55));
+    if (body.line) body.line.material.color.copy(new THREE.Color(0xffffff).lerp(color, 0.55));
     body.selected = !!item.selected;
     body.nameLength = String(item.name || '').length;
     body.unread = !!item.unread;
@@ -733,6 +1040,11 @@ function startSaturn() {
   }
 
   function disposeBody(body) {
+    if (body.far) {
+      body.anchor.parent?.remove(body.anchor);
+      farDirty = true;
+      return;
+    }
     system.remove(body.pivot);
     body.line.geometry.dispose();
     body.line.material.dispose();
@@ -750,14 +1062,23 @@ function startSaturn() {
     const seen = new Set();
     for (const item of list) {
       seen.add(item.key);
+      const zone = item.zone || 'near';
       let body = bodies.get(item.key);
-      if (body && body.type !== item.type) {
+      let from = null;
+      if (body && (body.type !== item.type || body.zone !== zone || body.group !== (item.group || 0) || body.slot !== (item.slot || 0))) {
+        // Cambia de zona o de forma: se recrea y viaja suavemente a su nuevo lugar.
+        from = body.anchor.getWorldPosition(new THREE.Vector3());
         disposeBody(body);
         body = null;
       }
       if (!body) {
-        body = createBody(item);
+        body = createBody({ ...item, zone });
         bodies.set(item.key, body);
+        if (from) {
+          body.anchor.parent.updateWorldMatrix(true, false);
+          body.blendFrom = body.anchor.parent.worldToLocal(from);
+          body.blend = 0;
+        }
       }
       updateBody(body, item);
     }
@@ -777,7 +1098,7 @@ function startSaturn() {
   controls.rotateSpeed = 0.55;
   controls.zoomSpeed = 0.9;
   controls.minDistance = 22;
-  controls.maxDistance = 460;
+  controls.maxDistance = 2800;
   controls.minPolarAngle = 0.12;
   controls.maxPolarAngle = Math.PI - 0.12;
   controls.autoRotateSpeed = 0.35;
@@ -871,7 +1192,14 @@ function startSaturn() {
     renderer.setSize(w, h, false);
     if (composer) { composer.setPixelRatio(pixelRatio); composer.setSize(w, h); }
     applyProjection();
-    if (wasPortrait !== state.portrait) for (const body of bodies.values()) buildOrbitLine(body);
+    farUniforms.uViewportH.value = h * pixelRatio;
+    beltDust.scale.setScalar(beltRange()[0]);
+    if (wasPortrait !== state.portrait) {
+      for (const body of bodies.values()) {
+        if (!body.far) buildOrbitLine(body);
+        else if (body.zone === 'belt') setBeltOrbit(body);
+      }
+    }
     if (state.camAnim?.kind === 'intro') {
       const to = defaultSpherical();
       state.camAnim.to.radius = to.radius;
@@ -896,9 +1224,42 @@ function startSaturn() {
 
   // Gira la cámara para que la luna o estrella elegida quede al frente, a un lado de Saturno.
   const focusPos = new THREE.Vector3();
+  const focusSpherical = new THREE.Spherical();
+  const focusDir = new THREE.Vector3();
+  const focusUp = new THREE.Vector3();
+  const focusSide = new THREE.Vector3();
+  const focusCam = new THREE.Vector3();
+  function focusFarBody(body) {
+    // La cámara se coloca detrás de la carta lejana, mirando hacia Saturno, de modo que la carta
+    // quede un poco a un lado y un poco abajo del centro (con Saturno al fondo).
+    body.anchor.getWorldPosition(focusPos).sub(controls.target);
+    const distance = focusPos.length();
+    const view = body.zone === 'belt' ? 40 : 110;
+    const below = 0.08; // ángulo bajo el centro de la vista
+    const aside = 0.14; // ángulo hacia un lado
+    const k = (distance + view) / Math.max(distance, 1);
+    const beta = below * k;
+    const gamma = aside * k;
+    focusDir.copy(focusPos).normalize();
+    focusUp.set(0, 1, 0).addScaledVector(focusDir, -focusDir.y).normalize();
+    focusSide.crossVectors(focusDir, focusUp).normalize();
+    focusCam.copy(focusDir).multiplyScalar(Math.cos(beta) * Math.cos(gamma))
+      .addScaledVector(focusUp, Math.sin(beta))
+      .addScaledVector(focusSide, Math.cos(beta) * Math.sin(gamma))
+      .normalize()
+      .multiplyScalar(view)
+      .add(focusPos);
+    focusSpherical.setFromVector3(focusCam);
+    focusSpherical.radius = clamp(focusSpherical.radius, controls.minDistance, controls.maxDistance);
+    focusSpherical.phi = clamp(focusSpherical.phi, controls.minPolarAngle, controls.maxPolarAngle);
+    animateCamera(focusSpherical.clone(), 1.6, easeInOut, 'focus');
+  }
   function focusBody(key) {
     const body = bodies.get(key);
-    if (!body || state.camAnim?.kind === 'intro') return;
+    if (!body) return;
+    // Si todavía corre la entrada de cine (en equipos lentos dura más), la carta elegida tiene prioridad.
+    if (state.camAnim?.kind === 'intro') state.camAnim = null;
+    if (body.far) return focusFarBody(body);
     body.anchor.getWorldPosition(focusPos);
     const bodyTheta = Math.atan2(focusPos.x, focusPos.z);
     const current = currentSpherical();
@@ -964,7 +1325,17 @@ function startSaturn() {
     const margin = 8;
     // Con el panel abierto en pantallas anchas, el borde útil termina donde empieza el panel.
     const right = !narrow && state.drawerOpen ? state.width - 18 - Math.min(400, state.width - 28) - margin : state.width - margin;
+    let farLabels = 0;
     for (const item of visibleBodies) {
+      const far = item.body.far;
+      const priority = item.body.selected || item.body.unread;
+      if (far && !priority && (item.pxRadius < 9 || farLabels >= 6)) {
+        if (item.body.lastStyle.labelHidden !== true) {
+          item.body.el.toggleAttribute('data-label-hidden', true);
+          item.body.lastStyle.labelHidden = true;
+        }
+        continue;
+      }
       // Ancho aproximado de la etiqueta (DM Mono es monoespaciada) para evitar choques y bordes.
       const labelW = Math.min(narrow ? 104 : 142, (item.body.nameLength || 8) * (narrow ? 5.2 : 6.1) + 18 + (item.body.unread ? 11 : 0));
       // Mantener la etiqueta dentro de la pantalla cuando la luna está cerca del borde.
@@ -975,8 +1346,10 @@ function startSaturn() {
         item.body.lastStyle.lx = lx;
       }
       const box = { x: left + lx, y: item.y + item.hit / 2 - 6, w: labelW, h: 20 };
-      // Tampoco debe tapar otra luna o estrella.
-      const clash = labelBoxes.some((other) => overlaps(box, other))
+      if (far && !priority) farLabels++;
+      // Tampoco debe tapar otra luna o estrella, ni la barra de arriba o la ayuda de abajo.
+      const offScreen = !priority && (box.y < 64 || box.y + box.h > state.height - 44);
+      const clash = offScreen || labelBoxes.some((other) => overlaps(box, other))
         || visibleBodies.some((other) => other !== item && overlaps(box, other.disc));
       if (!clash) labelBoxes.push(box);
       const hide = clash && !item.body.selected && !item.body.unread;
@@ -1004,19 +1377,18 @@ function startSaturn() {
       const x = (projected.x * 0.5 + 0.5) * w;
       const y = (-projected.y * 0.5 + 0.5) * h;
       const pxRadius = (radius / (distance * tanHalf)) * (h / 2);
-      const hit = Math.round(clamp(pxRadius * 2 + 16, 40, 120));
-      const transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
-      const z = String(Math.max(1, 2000 - Math.round(distance * 2)));
-      const hidden = occluded || outside;
+      const hidden = occluded || outside || (body.far && distance < 7);
       const last = body.lastStyle;
+      if (last.occluded !== hidden) { el.toggleAttribute('data-occluded', hidden); last.occluded = hidden; }
+      if (hidden) continue; // lo que no se ve no se mueve en la página: ahorra trabajo con cientos de cartas
+      const hit = body.far ? Math.round(clamp(pxRadius * 2 + 14, 30, 90)) : Math.round(clamp(pxRadius * 2 + 16, 40, 120));
+      const transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+      const z = String(Math.max(1, 4000 - Math.round(distance * 2)));
       if (last.transform !== transform) { el.style.transform = transform; last.transform = transform; }
       if (last.z !== z) { el.style.zIndex = z; last.z = z; }
       if (last.hit !== hit) { el.style.setProperty('--hit', `${hit}px`); last.hit = hit; }
-      if (last.occluded !== hidden) { el.toggleAttribute('data-occluded', hidden); last.occluded = hidden; }
-      if (!hidden) {
-        const r = Math.max(6, pxRadius * 1.1);
-        visibleBodies.push({ body, x, y, hit, distance, disc: { x: x - r, y: y - r, w: r * 2, h: r * 2 } });
-      }
+      const r = Math.max(6, pxRadius * 1.1);
+      visibleBodies.push({ body, x, y, hit, distance, pxRadius, disc: { x: x - r, y: y - r, w: r * 2, h: r * 2 } });
     }
     layoutLabels();
   }
@@ -1028,6 +1400,27 @@ function startSaturn() {
   });
   moonsLayer.addEventListener('focusin', () => { state.hovering = true; });
   moonsLayer.addEventListener('focusout', () => { state.hovering = false; });
+
+  /* ---------- Posición de cada cuerpo según su zona ---------- */
+  const placeTarget = new THREE.Vector3();
+  function placeBody(body, dt) {
+    if (body.zone === 'belt') {
+      const angle = body.phase + body.omega * state.simTime;
+      placeTarget.copy(body.e1).multiplyScalar(Math.cos(angle) * body.a).addScaledVector(body.e2, Math.sin(angle) * body.a);
+      placeTarget.y += body.lift;
+    } else if (body.zone === 'constellation') {
+      placeTarget.copy(body.home);
+    } else {
+      const angle = body.phase + body.omega * state.simTime;
+      placeTarget.set(Math.cos(angle) * body.a, 0, Math.sin(angle) * body.a);
+    }
+    if (body.blend < 1) {
+      body.blend = Math.min(1, body.blend + dt / 1.8);
+      body.anchor.position.lerpVectors(body.blendFrom, placeTarget, easeInOut(body.blend));
+    } else {
+      body.anchor.position.copy(placeTarget);
+    }
+  }
 
   /* ---------- Bucle de animación ---------- */
   const view = new THREE.Matrix4();
@@ -1048,10 +1441,15 @@ function startSaturn() {
     planet.rotation.y += dt * 0.035 * state.timeScale;
 
     const scale = bodyScale();
+    let farSelected = null;
     for (const body of bodies.values()) {
-      const angle = body.phase + body.omega * state.simTime;
-      body.anchor.position.set(Math.cos(angle) * body.a, 0, Math.sin(angle) * body.a);
       body.selectAmount += ((body.selected ? 1 : 0) - body.selectAmount) * Math.min(1, dt * 6);
+      placeBody(body, dt);
+      if (body.far) {
+        body.anchor.scale.setScalar(1 + 0.32 * body.selectAmount);
+        if (body.selectAmount > 0.01 && (!farSelected || body.selectAmount > farSelected.selectAmount)) farSelected = body;
+        continue;
+      }
       const s = scale * (1 + 0.32 * body.selectAmount);
       body.anchor.scale.setScalar(s);
       if (body.type === 'star') {
@@ -1068,6 +1466,19 @@ function startSaturn() {
       body.halo.scale.setScalar(body.radius * 3.6 * haloPulse);
       body.halo.material.opacity = 0.85 * body.selectAmount;
       body.line.material.opacity = 0.1 + 0.34 * body.selectAmount;
+    }
+
+    // Zonas lejanas
+    constellationGroup.rotation.y = (state.simTime * 0.0022) % (Math.PI * 2);
+    if (farDirty) rebuildFar();
+    updateFarBuffers();
+    beltDust.rotation.y = (state.simTime * 0.004) % (Math.PI * 2);
+    const dustTarget = beltCount ? (smallScreen ? 0.42 : 0.32) : 0;
+    beltDust.material.opacity += (dustTarget - beltDust.material.opacity) * Math.min(1, dt * 2);
+    beltDust.visible = beltDust.material.opacity > 0.005;
+    for (const entry of constellationLines.values()) {
+      const active = entry.members.some((member) => member.selected);
+      entry.line.material.opacity += ((active ? 0.55 : 0.16) - entry.line.material.opacity) * Math.min(1, dt * 4);
     }
 
     const [targetX, targetY] = shiftTargets();
@@ -1090,6 +1501,17 @@ function startSaturn() {
 
     camera.updateMatrixWorld();
     system.updateMatrixWorld();
+    // El fondo (nebulosa y estrellas) acompaña a la cámara: así nunca se sale de él al alejarse.
+    starField.position.copy(camera.position);
+    nebula.position.copy(camera.position);
+    if (farSelected) {
+      farSelected.anchor.getWorldPosition(farHalo.position);
+      const haloPulse = reduce ? 1 : 1 + 0.06 * Math.sin(now / 420);
+      farHalo.scale.setScalar(farSelected.radius * 3.6 * haloPulse);
+      farHalo.material.opacity = 0.85 * farSelected.selectAmount;
+    } else {
+      farHalo.material.opacity = 0;
+    }
     view.copy(camera.matrixWorldInverse);
     const camTheta = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
     const sunTheta = camTheta + SUN_THETA_OFFSET;
@@ -1151,6 +1573,19 @@ function startSaturn() {
     },
     recenter() {
       animateCamera(defaultSpherical(), 0.9);
+    },
+    overview() {
+      // Se aleja hasta que se ve todo: lo cercano, el cinturón y las constelaciones.
+      let extent = orbitRange()[1];
+      for (const body of bodies.values()) {
+        if (!body.far) continue;
+        extent = Math.max(extent, body.zone === 'belt' ? beltRange()[1] + 4 : body.home.length() + 22);
+      }
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2));
+      const aspect = Math.min(1, state.width / state.height);
+      const radius = clamp((extent * 1.06) / (tanHalf * aspect), fitDistance() * 1.25, controls.maxDistance);
+      const current = currentSpherical();
+      animateCamera(new THREE.Spherical(radius, state.portrait ? 0.92 : 1.08, current.theta), 1.5, easeInOut, 'move');
     },
     setMotion(on) {
       state.motion = !!on;

@@ -23,10 +23,10 @@ button:disabled{cursor:progress;opacity:.6}
 .celestial-card{--body:#d9b38c;position:absolute;left:0;top:0;display:grid;justify-items:center;gap:8px;min-width:44px;padding:8px 10px;border:0;border-radius:999px;background:transparent;color:#f7f5f0;pointer-events:auto;will-change:transform;transition:opacity .3s ease,filter .2s ease;filter:drop-shadow(0 3px 12px #000d)}
 .celestial-card:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .celestial-card[data-occluded]{opacity:0;pointer-events:none}
-.celestial-name{max-width:142px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px 'DM Mono',monospace;letter-spacing:.02em;text-shadow:0 2px 8px #000,0 1px 2px #000;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s;pointer-events:none}
+.celestial-name{max-width:142px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px 'DM Mono',monospace;letter-spacing:.02em;text-shadow:0 2px 8px #000,0 1px 2px #000;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s,visibility .2s;pointer-events:none}
 .celestial-card:hover .celestial-name,.celestial-card:focus-visible .celestial-name,.celestial-card.selected .celestial-name{opacity:.95;transform:translateY(0)}
 .celestial-card.selected .celestial-name{color:#ffe6bf}
-.three-ready .celestial-card[data-label-hidden]:not(.selected):not(:hover):not(:focus-visible) .celestial-name{opacity:0}
+.three-ready .celestial-card[data-label-hidden]:not(.selected):not(:hover):not(:focus-visible) .celestial-name{opacity:0;visibility:hidden}
 
 /* Esferas en 2D (solo modo de respaldo, sin WebGL) */
 .orb{position:relative;display:block;width:var(--size,19px);height:var(--size,19px);border-radius:50%;background:radial-gradient(circle at 28% 24%,#fff 0 3%,color-mix(in srgb,var(--body),white 55%) 7%,var(--body) 30%,color-mix(in srgb,var(--body),#151820 56%) 72%,#090b12 100%);box-shadow:inset -5px -4px 8px #0009,inset 2px 2px 5px #fff5,0 0 9px color-mix(in srgb,var(--body),transparent 65%)}
@@ -38,7 +38,9 @@ button:disabled{cursor:progress;opacity:.6}
 .celestial-card.selected .orb{box-shadow:0 0 0 2px #050812,0 0 0 3px var(--gold),0 0 18px color-mix(in srgb,var(--body),transparent 30%)}
 
 /* En 3D el botón es un área táctil invisible sobre la luna o estrella real */
-.three-ready .celestial-card{width:var(--hit,44px);height:var(--hit,44px);min-width:0;padding:0;display:block;filter:none}
+.three-ready .celestial-card{width:var(--hit,44px);height:var(--hit,44px);min-width:0;padding:0;display:block;filter:none;will-change:auto}
+.three-ready .celestial-card[data-zone="near"]{will-change:transform}
+.three-ready .celestial-card[data-occluded]{visibility:hidden}
 .three-ready .orb{display:none}
 .three-ready .celestial-name{position:absolute;left:50%;top:100%;transform:translate(calc(-50% + var(--lx,0px)),4px);margin-top:-4px;padding:3px 8px 3px;border:1px solid #ffffff14;border-radius:999px;background:#060912b8;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);color:#e9e5dc;text-shadow:none;line-height:1.25}
 .three-ready .celestial-card:hover .celestial-name,.three-ready .celestial-card:focus-visible .celestial-name,.three-ready .celestial-card.selected .celestial-name{transform:translate(calc(-50% + var(--lx,0px)),0)}
@@ -49,6 +51,9 @@ button:disabled{cursor:progress;opacity:.6}
 @keyframes unreadPulse{50%{opacity:.35}}
 #openIndex{position:relative}
 #openIndex.has-unread:after{content:"";position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px #050812,0 0 10px var(--gold)}
+.index-group{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:14px 2px 2px;padding-bottom:6px;border-bottom:1px solid #edc98f26;color:#f0d3a3;font:10px 'DM Mono',monospace;letter-spacing:.14em;text-transform:uppercase}
+.index-group:first-child{margin-top:2px}
+.index-group small{color:#7f8b9b;font-size:9px;letter-spacing:.08em}
 .index-new{flex:none;margin-left:auto;padding:3px 8px;border:1px solid #edc98f55;border-radius:999px;background:#edc98f1a;color:#f3d7a8;font:8px 'DM Mono',monospace;letter-spacing:.14em;text-transform:uppercase}
 .three-ready .celestial-name{opacity:.72}
 @media (hover:none){.three-ready .celestial-name{opacity:.86;font-size:9px;max-width:104px}}
@@ -83,6 +88,7 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .scene-controls{position:absolute;z-index:30;right:22px;bottom:calc(24px + var(--safe-b));display:grid;gap:7px}
 .scene-controls button{width:42px;height:42px;padding:0;border:1px solid #ffffff38;border-radius:50%;background:#080e19c9;color:#f2ede4;font-size:17px;line-height:1;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:border-color .2s,color .2s}
 .scene-controls button:hover{border-color:#edc98f;color:var(--gold)}
+.scene-controls button svg{display:block;margin:auto}
 #toggleMotion{font-size:11px;letter-spacing:-.08em}
 #toggleMotion[aria-pressed=true]{border-color:#edc98f9c;color:var(--gold)}
 .drag-hint{position:absolute;z-index:20;left:24px;bottom:calc(27px + var(--safe-b));max-width:min(42vw,420px);color:#d2d9e2;font:9px 'DM Mono',monospace;letter-spacing:.1em;line-height:1.6;text-shadow:0 2px 8px #000;pointer-events:none;transition:opacity 1s ease}

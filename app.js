@@ -34,6 +34,31 @@
   const drawerIsOpen = () => $('cardPanel').classList.contains('open');
   const hoverDevice = matchMedia('(hover: hover)');
 
+  /* ---------- Zonas del cielo ----------
+     Las 12 cartas más nuevas orbitan cerca de Saturno; las 48 siguientes forman el cinturón;
+     las más antiguas se agrupan en constelaciones de 8. Es igual en todos los dispositivos. */
+  const NEAR_LIMIT = 12;
+  const BELT_LIMIT = 48;
+  const CONSTELLATION_SIZE = 8;
+  function zoneOf(index) {
+    const total = state.cards.length;
+    const inConstellations = Math.max(0, total - NEAR_LIMIT - BELT_LIMIT);
+    if (index < inConstellations) return { zone: 'constellation', group: Math.floor(index / CONSTELLATION_SIZE), slot: index % CONSTELLATION_SIZE };
+    if (index < total - NEAR_LIMIT) return { zone: 'belt', group: 0, slot: 0 };
+    return { zone: 'near', group: 0, slot: 0 };
+  }
+  function roman(value) {
+    const table = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+    let out = '';
+    for (const [n, letters] of table) while (value >= n) { out += letters; value -= n; }
+    return out;
+  }
+  function zoneName(z) {
+    if (z.zone === 'near') return 'Cerca de Saturno';
+    if (z.zone === 'belt') return 'Cinturón de cartas';
+    return `Constelación ${roman(z.group + 1)}`;
+  }
+
   function say(id, text, bad = false) {
     const node = $(id);
     node.textContent = text || '';
@@ -97,7 +122,9 @@
       const unread = isUnread(card);
       el.className = `celestial-card ${isStar(card) ? 'type-star' : 'type-moon'}${selected ? ' selected' : ''}${unread ? ' unread' : ''}`;
       el.style.setProperty('--body', safeColor(card.color));
-      el.setAttribute('aria-label', `${isStar(card) ? 'Abrir estrella' : 'Abrir luna'}: ${card.name}${unread ? ' (nueva, sin abrir)' : ''}`);
+      const zone = zoneOf(index);
+      if (el.dataset.zone !== zone.zone) el.dataset.zone = zone.zone;
+      el.setAttribute('aria-label', `${isStar(card) ? 'Abrir estrella' : 'Abrir luna'}: ${card.name} · ${zoneName(zone)}${unread ? ' (nueva, sin abrir)' : ''}`);
       if (selected) el.setAttribute('aria-current', 'true');
       else el.removeAttribute('aria-current');
       el.querySelector('.celestial-name').textContent = card.name;
@@ -115,6 +142,7 @@
     $('emptySky').hidden = !(state.user && state.loaded && state.cards.length === 0);
     if (renderer3d) {
       renderer3d.setBodies(state.cards.map((card, index) => ({
+        ...zoneOf(index),
         key: keyOf(card, index),
         type: isStar(card) ? 'star' : 'moon',
         color: safeColor(card.color),
@@ -138,15 +166,16 @@
     state.cards.forEach((card, index) => {
       const el = nodes.get(keyOf(card, index));
       if (!el) return;
-      const ring = Math.floor(index / 16);
-      const angle = (index % 16) * 2.399963 + ring * 0.31;
+      const rank = state.cards.length - 1 - index; // las más nuevas, en el anillo de adentro
+      const ring = Math.floor(rank / 16);
+      const angle = (rank % 16) * 2.399963 + ring * 0.31;
       const base = Math.min(w * 0.31, h * 0.45);
       const radius = base + ring * Math.max(105, base * 0.58);
       const x = cx + Math.cos(angle) * radius;
       const y = cy + Math.sin(angle) * radius * 0.58;
       el.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,-50%)`;
       el.style.zIndex = String(50 + Math.round(Math.sin(angle) * 10));
-      el.style.setProperty('--size', `${index === state.selected ? 25 : 16 + (index % 3) * 3}px`);
+      el.style.setProperty('--size', `${index === state.selected ? 25 : Math.max(10, 16 + (index % 3) * 3 - ring * 2)}px`);
     });
     applyFallbackView();
   }
@@ -203,7 +232,7 @@
     $('letterPosition').textContent = `${at + 1} de ${state.cards.length}`;
     $('prevCard').disabled = state.cards.length < 2;
     $('nextCard').disabled = state.cards.length < 2;
-    $('kind').textContent = `${isStar(card) ? 'ESTRELLA' : 'LUNA'} · CARTA`;
+    $('kind').textContent = `${isStar(card) ? 'ESTRELLA' : 'LUNA'} · ${at >= 0 ? zoneName(zoneOf(at)).toUpperCase() : 'CARTA'}`;
     $('panelEyebrow').textContent = isStar(card) ? 'ESTRELLA ENCONTRADA' : 'LUNA ENCONTRADA';
     $('viewName').textContent = card.name;
     $('viewNote').textContent = card.note;
@@ -257,35 +286,58 @@
     const list = $('indexList');
     list.textContent = '';
     let shown = 0;
+    // Agrupar por zona del cielo; dentro de cada zona, las más nuevas primero.
+    const groups = new Map();
     state.cards.forEach((card, index) => {
       const haystack = normalize(`${card.name} ${card.note} ${card.tag}`);
       if (query && !haystack.includes(query)) return;
-      shown++;
-      const item = document.createElement('li');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = `index-item${index === state.selected ? ' current' : ''}`;
-      button.style.setProperty('--body', safeColor(card.color));
-      const glyph = document.createElement('span');
-      glyph.className = `index-glyph ${isStar(card) ? 'type-star' : 'type-moon'}`;
-      glyph.setAttribute('aria-hidden', 'true');
-      const text = document.createElement('span');
-      text.className = 'index-text';
-      const name = document.createElement('strong');
-      name.textContent = card.name;
-      const meta = document.createElement('small');
-      meta.textContent = `${card.tag || 'Recuerdo'} · ${ownerText(card)} · ${formatDate(card.created_at)}`;
-      text.append(name, meta);
-      button.append(glyph, text);
-      if (isUnread(card)) {
-        const badge = document.createElement('span');
-        badge.className = 'index-new';
-        badge.textContent = 'Nueva';
-        button.appendChild(badge);
+      const zone = zoneOf(index);
+      const id = zone.zone === 'constellation' ? `c${zone.group}` : zone.zone;
+      if (!groups.has(id)) groups.set(id, { zone, items: [] });
+      groups.get(id).items.push(index);
+    });
+    const rank = (group) => (group.zone.zone === 'near' ? 1e9 : group.zone.zone === 'belt' ? 1e8 : group.zone.group);
+    const showHeaders = state.cards.length > NEAR_LIMIT;
+    [...groups.values()].sort((a, b) => rank(b) - rank(a)).forEach((group) => {
+      if (showHeaders) {
+        const header = document.createElement('li');
+        header.className = 'index-group';
+        const title = document.createElement('span');
+        title.textContent = zoneName(group.zone);
+        const count = document.createElement('small');
+        count.textContent = `${group.items.length} ${group.items.length === 1 ? 'carta' : 'cartas'}`;
+        header.append(title, count);
+        list.appendChild(header);
       }
-      button.addEventListener('click', () => select(index));
-      item.appendChild(button);
-      list.appendChild(item);
+      for (const index of group.items.slice().reverse()) {
+        const card = state.cards[index];
+        shown++;
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `index-item${index === state.selected ? ' current' : ''}`;
+        button.style.setProperty('--body', safeColor(card.color));
+        const glyph = document.createElement('span');
+        glyph.className = `index-glyph ${isStar(card) ? 'type-star' : 'type-moon'}`;
+        glyph.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.className = 'index-text';
+        const name = document.createElement('strong');
+        name.textContent = card.name;
+        const meta = document.createElement('small');
+        meta.textContent = `${card.tag || 'Recuerdo'} · ${ownerText(card)} · ${formatDate(card.created_at)}`;
+        text.append(name, meta);
+        button.append(glyph, text);
+        if (isUnread(card)) {
+          const badge = document.createElement('span');
+          badge.className = 'index-new';
+          badge.textContent = 'Nueva';
+          button.appendChild(badge);
+        }
+        button.addEventListener('click', () => select(index));
+        item.appendChild(button);
+        list.appendChild(item);
+      }
     });
     $('indexEmpty').hidden = shown > 0 || !state.cards.length;
     if (!state.cards.length) {
@@ -673,6 +725,11 @@
   $('recenter').addEventListener('click', () => {
     if (renderer3d) renderer3d.recenter();
     else { fallbackView.panX = 0; fallbackView.panY = 0; fallbackView.zoom = 1; applyFallbackView(); }
+  });
+
+  $('overview').addEventListener('click', () => {
+    if (renderer3d) renderer3d.overview();
+    else { fallbackView.panX = 0; fallbackView.panY = 0; fallbackView.zoom = 0.45; applyFallbackView(); }
   });
 
   function syncMotionButton() {

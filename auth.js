@@ -176,8 +176,9 @@
   async function withImages(cards) {
     const now = Date.now();
     const needed = [...new Set(cards.map((card) => card.image_path).filter((path) => path && !(signedUrls.get(path)?.expires > now + 15 * 60 * 1000)))];
-    if (needed.length) {
-      const { data, error } = await client.storage.from(BUCKET).createSignedUrls(needed, SIGNED_URL_SECONDS);
+    // En tandas de 200 para que muchas fotos no hagan una petición demasiado grande.
+    for (let i = 0; i < needed.length; i += 200) {
+      const { data, error } = await client.storage.from(BUCKET).createSignedUrls(needed.slice(i, i + 200), SIGNED_URL_SECONDS);
       if (error) console.warn('[Órbita] No se pudieron preparar las imágenes.', error);
       (data || []).forEach((item) => {
         if (item?.signedUrl && item.path) signedUrls.set(item.path, { url: item.signedUrl, expires: now + SIGNED_URL_SECONDS * 1000 });
@@ -191,9 +192,18 @@
     if (!user) return Promise.resolve();
     const seq = ++loadSeq;
     const run = (async () => {
-      const { data, error } = await client.from('orbit_cards').select('*').order('created_at', { ascending: true });
-      if (error) throw error;
-      const cards = await withImages(data || []);
+      // Supabase entrega hasta 1000 filas por petición: se piden por páginas para no perder cartas.
+      const PAGE = 1000;
+      let rows = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await client.from('orbit_cards').select('*')
+          .order('created_at', { ascending: true }).order('id', { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (error) throw error;
+        rows = rows.concat(data || []);
+        if (!data || data.length < PAGE) break;
+      }
+      const cards = await withImages(rows);
       if (seq === loadSeq && user) ui.setCards(cards);
     })();
     latestLoad = run;
