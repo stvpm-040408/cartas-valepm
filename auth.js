@@ -17,12 +17,19 @@
 
   function setMode(mode) {
     const signup = mode === 'signup';
-    $('authTitle').textContent = signup ? 'Crea tu acceso' : 'Un espacio de dos';
-    $('authCopy').textContent = signup
-      ? 'Usa el correo que habilitó la persona administradora y crea tu propia contraseña.'
-      : 'Entra con tu correo y contraseña para ver y crear cartas juntos.';
-    $('authSubmit').textContent = signup ? 'Crear mi cuenta' : 'Entrar a nuestra órbita';
+    const recovery = mode === 'recovery';
+    $('authTitle').textContent = recovery ? 'Elige una contraseña nueva' : signup ? 'Crea tu acceso' : 'Un espacio de dos';
+    $('authCopy').textContent = recovery
+      ? 'Escribe la nueva contraseña para volver a entrar a nuestra órbita.'
+      : signup
+        ? 'Usa el correo que habilitó la persona administradora y crea tu propia contraseña.'
+        : 'Entra con tu correo y contraseña para ver y crear cartas juntos.';
+    $('authSubmit').textContent = recovery ? 'Guardar contraseña nueva' : signup ? 'Crear mi cuenta' : 'Entrar a nuestra órbita';
     $('authSwitch').textContent = signup ? 'Ya tengo cuenta · Iniciar sesión' : 'Crear una cuenta';
+    $('authSwitch').hidden = recovery;
+    $('forgotPassword').hidden = signup || recovery;
+    $('authPassword').placeholder = recovery ? 'Nueva contraseña (mínimo 10 caracteres)' : signup ? 'Crea una contraseña (mínimo 10 caracteres)' : 'Tu contraseña';
+    $('authPassword').autocomplete = signup || recovery ? 'new-password' : 'current-password';
     $('authMode').value = mode;
     message('authMessage', '');
   }
@@ -178,7 +185,13 @@
     const email = $('authEmail').value.trim().toLowerCase();
     const password = $('authPassword').value;
     try {
-      if ($('authMode').value === 'signup') {
+      if ($('authMode').value === 'recovery') {
+        const { error } = await client.auth.updateUser({ password });
+        if (error) throw error;
+        setMode('login');
+        $('authPassword').value = '';
+        message('authMessage', 'Contraseña actualizada. Ya puedes iniciar sesión.');
+      } else if ($('authMode').value === 'signup') {
         const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
         if (error) throw error;
         if (data.session) await openWorkspace(data.session);
@@ -193,7 +206,7 @@
   });
   $('forgotPassword').addEventListener('click', async () => {
     const email = $('authEmail').value.trim().toLowerCase();
-    if (!email) return message('authMessage', 'Escribe tu correo y vuelve a tocar “Olvidé mi contraseña”.', true);
+    if (!email) return message('authMessage', 'Escribe tu correo y vuelve a tocar “Cambiar contraseña”.', true);
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
     message('authMessage', error ? error.message : 'Si hay una cuenta para ese correo, recibirás un enlace para cambiar la contraseña.', !!error);
   });
@@ -225,6 +238,19 @@
 
   window.onCardShown = (index) => { refreshPermissions(); const card = cards[index]; $('cardArtwork').hidden = !card?.image_url; $('cardArtwork').src = card?.image_url || ''; };
   window.addEventListener('resize', () => { if (cards.length) position(); });
-  setMode('login');
-  client.auth.getSession().then(({ data }) => data.session ? openWorkspace(data.session) : (document.body.classList.remove('signed-in'), $('authGate').hidden = false));
+  let recoveryMode = false;
+  client.auth.onAuthStateChange((event) => {
+    if (event === 'PASSWORD_RECOVERY') {
+      recoveryMode = true;
+      document.body.classList.remove('signed-in');
+      $('authGate').hidden = false;
+      setMode('recovery');
+    }
+  });
+  const initialMode = new URLSearchParams(location.search).get('modo') === 'registro' ? 'signup' : 'login';
+  setMode(initialMode);
+  client.auth.getSession().then(({ data }) => {
+    if (data.session && !recoveryMode) openWorkspace(data.session);
+    else if (!data.session) { document.body.classList.remove('signed-in'); $('authGate').hidden = false; }
+  });
 })();
