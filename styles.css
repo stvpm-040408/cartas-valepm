@@ -273,6 +273,7 @@ body:not(.signed-in) .demo-banner{visibility:hidden}
 .auth-link-secondary{border-color:#ffffff24;background:#ffffff08;color:#dce3ec}
 .auth-message{min-height:18px;margin-top:10px;color:#bce1c3;font:10px 'DM Mono',monospace;line-height:1.5}
 .auth-message.error{color:#ffaaa2}
+.auth-resend{display:block;width:100%;margin-top:8px}
 .auth-loading{display:none;align-items:center;gap:10px;color:#cfd7e2;font:11px 'DM Mono',monospace;letter-spacing:.06em}
 .booting .auth-loading{display:flex}
 .booting #authForm,.booting .auth-actions{display:none}

@@ -48,7 +48,7 @@
     const text = raw.toLowerCase();
     if (!raw) return fallback;
     if (text.includes('invalid login credentials')) return 'Correo o contraseña incorrectos.';
-    if (text.includes('email not confirmed')) return 'Primero confirma tu correo con el enlace que te enviamos (revisa también spam).';
+    if (text.includes('email not confirmed')) return 'Tu correo todavía no está confirmado. Toca “Reenviar correo de confirmación”, abre el enlace que te llega (mira también en spam) y vuelve a entrar.';
     if (text.includes('user already registered')) return 'Ese correo ya tiene una cuenta. Inicia sesión o cambia tu contraseña.';
     if (text.includes('password should be') || text.includes('password is too short')) return 'La contraseña es muy corta: usa al menos 10 caracteres.';
     if (text.includes('should be different')) return 'La contraseña nueva debe ser distinta a la anterior.';
@@ -100,6 +100,14 @@
     if (signup || recovery) password.minLength = 10;
     else password.removeAttribute('minlength');
     message('');
+    showResend(null);
+  }
+
+  // Si el correo no está confirmado, se puede pedir otro enlace desde aquí mismo.
+  let resendEmail = null;
+  function showResend(email) {
+    resendEmail = email || null;
+    $('resendConfirm').hidden = !resendEmail;
   }
 
   function setFormDisabled(disabled) {
@@ -635,6 +643,7 @@
     busy = true;
     setFormDisabled(true);
     message('Conectando…');
+    showResend(null);
     const email = $('authEmail').value.trim().toLowerCase();
     const password = $('authPassword').value;
     try {
@@ -667,6 +676,7 @@
       }
     } catch (error) {
       message(friendly(error, 'No fue posible completar el acceso.'), true);
+      if (mode === 'login' && /email not confirmed/i.test(String(error?.message || error))) showResend(email);
     } finally {
       busy = false;
       setFormDisabled(false);
@@ -684,6 +694,17 @@
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
     message(error ? friendly(error, 'No se pudo enviar el correo.') : 'Si hay una cuenta para ese correo, recibirás un enlace para cambiar la contraseña.', !!error);
     setTimeout(() => { $('forgotPassword').disabled = false; }, 20000);
+  });
+
+  $('resendConfirm').addEventListener('click', async () => {
+    const email = resendEmail || $('authEmail').value.trim().toLowerCase();
+    if (!email) return;
+    $('resendConfirm').disabled = true;
+    const { error } = await client.auth.resend({ type: 'signup', email, options: { emailRedirectTo: location.origin + location.pathname } });
+    message(error
+      ? friendly(error, 'No se pudo enviar el correo. Espera un minuto y vuelve a intentarlo.')
+      : 'Listo: te enviamos un correo nuevo. Abre el enlace (mira también en spam) y después entra con tu contraseña. Solo se hace una vez.', !!error);
+    setTimeout(() => { $('resendConfirm').disabled = false; }, 60000);
   });
 
   $('signOut').addEventListener('click', async () => {
