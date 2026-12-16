@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=saturno-3d-10">
+  <link rel="stylesheet" href="styles.css?v=saturno-3d-11">
   <script type="importmap">
     {
       "imports": {
@@ -127,7 +127,6 @@
         <section class="admin-panel" id="adminPanel" hidden>
           <h3>Panel de administración</h3>
           <div class="admin-tabs" role="tablist" aria-label="Secciones de administración"><button class="admin-tab active" id="tabCards" type="button" role="tab" aria-selected="true">Cartas</button><button class="admin-tab" id="tabAccounts" type="button" role="tab" aria-selected="false">Cuentas</button></div>
-          <div class="admin-setup" id="adminSetup" hidden>Para guardar el espacio de cada carta y moverlas a mano falta un paso en Supabase: abre el <b>SQL Editor</b>, pega el archivo <b>supabase/admin.sql</b> y pulsa <b>Run</b>. Las fechas ya se pueden cambiar.</div>
           <div class="admin-pane" id="adminCardsPane">
             <p class="admin-help">El espacio y la fecha se guardan al instante para las dos. Para mover una carta con el dedo o el ratón, usa el botón <span aria-hidden="true">✥</span> de los controles del cielo.</p>
             <input class="index-search" id="adminSearch" type="search" placeholder="Buscar carta" aria-label="Buscar carta" autocomplete="off">
@@ -177,9 +176,9 @@
 
   <noscript><div class="noscript">Esta página necesita JavaScript para mostrar el cielo y las cartas.</div></noscript>
 
-  <script src="app.js?v=saturno-3d-10"></script>
-  <script type="module" src="saturn3d.js?v=saturno-3d-10"></script>
+  <script src="app.js?v=saturno-3d-11"></script>
+  <script type="module" src="saturn3d.js?v=saturno-3d-11"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=saturno-3d-10"></script>
+  <script src="auth.js?v=saturno-3d-11"></script>
 </body>
 </html>

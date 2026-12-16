@@ -1,22 +1,12 @@
--- Herramientas de administración para la Órbita de afecto.
+-- Extras OPCIONALES de administración para la Órbita de afecto.
+-- La app ya guarda sola el espacio y el lugar de cada carta; esto solo agrega:
+-- la lista de cuentas (ver y quitar accesos), proteger las fechas y habilitar a Valeria.
 -- Cómo usarlo: Supabase → SQL Editor → New query → pega TODO este archivo → Run.
 -- Se puede ejecutar más de una vez sin problema. No borra cartas ni cuentas.
 
--- 1) Lugar de cada carta en el cielo, elegido o movido a mano por la persona administradora.
---    null = reparto automático. Ejemplos: {"zone":"belt"} · {"zone":"near","u":0.4,"phase":1.2}
---    · {"zone":"constellation","pos":[310,40,-120]}
-alter table public.orbit_cards add column if not exists placement jsonb;
-alter table public.orbit_cards drop constraint if exists orbit_cards_placement_shape;
-alter table public.orbit_cards add constraint orbit_cards_placement_shape check (
-  placement is null or (
-    jsonb_typeof(placement) = 'object'
-    and pg_column_size(placement) < 600
-    and coalesce(placement->>'zone', 'near') in ('near', 'belt', 'constellation')
-  )
-);
-
--- Solo la persona administradora puede cambiar el lugar o la fecha de una carta.
--- Si la otra cuenta lo intenta, el cambio se ignora y lo demás de su carta se guarda igual.
+-- 1) Solo la persona administradora puede cambiar la fecha de una carta.
+--    Si la otra cuenta lo intenta, la fecha se mantiene y lo demás de su carta se guarda igual.
+--    (El lugar de cada carta ya se guarda solo desde la app; no necesita nada aquí.)
 create or replace function private.orbit_guard_admin_fields()
 returns trigger
 language plpgsql security definer
@@ -28,10 +18,8 @@ begin
     return new;
   end if;
   if tg_op = 'INSERT' then
-    new.placement := null;
     new.created_at := now();
   else
-    new.placement := old.placement;
     new.created_at := old.created_at;
   end if;
   return new;

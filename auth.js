@@ -35,7 +35,7 @@
   const signedUrls = new Map();
 
   /* ---------- Mensajes ---------- */
-  const SETUP_TEXT = 'Falta activar las herramientas de administración en Supabase: pega el archivo supabase/admin.sql en el SQL Editor y pulsa Run.';
+  const SETUP_TEXT = 'La lista de cuentas necesita un paso opcional en Supabase (archivo supabase/admin.sql). Todo lo demás ya funciona solo, y “Habilitar acceso” también.';
 
   function message(text, bad = false) {
     const node = $('authMessage');
@@ -55,7 +55,7 @@
     if (text.includes('rate limit') || text.includes('for security purposes') || text.includes('too many')) return 'Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.';
     if (text.includes('failed to fetch') || text.includes('networkerror') || text.includes('network request failed') || text.includes('load failed')) return 'No hay conexión con la órbita. Revisa tu internet e inténtalo de nuevo.';
     if (text.includes('jwt expired') || text.includes('session') && text.includes('missing')) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
-    if ((text.includes('placement') || text.includes('orbit_admin_members') || text.includes('orbit_revoke_partner')) && (text.includes('schema cache') || text.includes('could not find') || text.includes('does not exist'))) return SETUP_TEXT;
+    if ((text.includes('orbit_admin_members') || text.includes('orbit_revoke_partner')) && (text.includes('schema cache') || text.includes('could not find') || text.includes('does not exist'))) return SETUP_TEXT;
     if (text.includes('row-level security') || text.includes('permission denied')) return 'No tienes permiso para hacer eso.';
     if (text.includes('payload too large') || text.includes('exceeded the maximum')) return 'La imagen es demasiado grande. Prueba con una de menos de 8 MB.';
     if (text.includes('invalid email') || text.includes('unable to validate email')) return 'Escribe un correo válido.';
@@ -190,6 +190,87 @@
     return cards.map((card) => ({ ...card, image_url: card.image_path ? signedUrls.get(card.image_path)?.url || '' : '' }));
   }
 
+  /* ---------- Lugar de cada carta (elegido o movido por administración) ----------
+     Se guarda en una fila de ajuste de la misma tabla orbit_cards (etiqueta "orbita:lugar"), con las
+     reglas que ya existen: administración puede crearla y cambiarla y las dos la leen. Así funciona
+     solo, sin pegar nada en Supabase, y le llega a la otra cuenta en tiempo real. Estas filas nunca
+     se muestran como cartas. */
+  const PLACE_TAG = 'orbita:lugar';
+  let placeRows = new Map(); // id de la carta -> { rowId, placement }
+
+  function parsePlaceRow(row) {
+    try {
+      const data = JSON.parse(row.note);
+      if (data && (typeof data.card === 'string' || typeof data.card === 'number') && data.place && typeof data.place === 'object') {
+        return { cardId: String(data.card), placement: data.place };
+      }
+    } catch { /* fila de ajuste dañada: se ignora */ }
+    return null;
+  }
+
+  // Separa las cartas de las filas de ajuste y aplica a cada carta su lugar guardado.
+  function splitPlaceRows(rows) {
+    const cards = [];
+    const places = new Map();
+    const stale = [];
+    for (const row of rows) {
+      if (row.tag !== PLACE_TAG) { cards.push(row); continue; }
+      const parsed = parsePlaceRow(row);
+      if (!parsed) { stale.push(row); continue; }
+      const previous = places.get(parsed.cardId);
+      if (!previous) places.set(parsed.cardId, { rowId: row.id, placement: parsed.placement, row });
+      else {
+        // Si quedaron dos para la misma carta, vale la más reciente.
+        const newer = String(row.updated_at || '') > String(previous.row.updated_at || '');
+        stale.push(newer ? previous.row : row);
+        if (newer) places.set(parsed.cardId, { rowId: row.id, placement: parsed.placement, row });
+      }
+    }
+    const ids = new Set(cards.map((card) => String(card.id)));
+    for (const [cardId, entry] of places) {
+      if (!ids.has(cardId)) { stale.push(entry.row); places.delete(cardId); }
+    }
+    for (const card of cards) card.placement = places.get(String(card.id))?.placement || null;
+    placeRows = places;
+    // La cuenta administradora limpia ajustes viejos (de cartas que ya no existen).
+    if (role === 'admin' && stale.length) {
+      stale.forEach((row) => {
+        if (row.author_id === user?.id) client.from('orbit_cards').delete().eq('id', row.id).then(() => {}, () => {});
+      });
+    }
+    return cards;
+  }
+
+  async function savePlacement(cardId, placement) {
+    const key = String(cardId);
+    const existing = placeRows.get(key);
+    if (!placement) {
+      if (!existing) return;
+      const { error } = await client.from('orbit_cards').delete().eq('id', existing.rowId).select('id');
+      if (error) throw new Error(friendly(error, 'No se pudo devolver la carta al reparto automático.'));
+      placeRows.delete(key);
+      return;
+    }
+    const note = JSON.stringify({ card: key, place: placement });
+    if (existing) {
+      const { data, error } = await client.from('orbit_cards').update({ note, updated_at: new Date().toISOString() }).eq('id', existing.rowId).select('id');
+      if (error) throw new Error(friendly(error, 'No se pudo guardar el lugar de la carta.'));
+      if (data?.length) { placeRows.set(key, { ...existing, placement }); return; }
+      // La fila ya no existía: se crea de nuevo.
+    }
+    const { data, error } = await client.from('orbit_cards').insert({
+      author_id: user.id,
+      name: 'Ajuste del cielo',
+      note,
+      tag: PLACE_TAG,
+      color: '#000000',
+      body_type: 'star',
+      image_path: null,
+    }).select('id').single();
+    if (error) throw new Error(friendly(error, 'No se pudo guardar el lugar de la carta.'));
+    placeRows.set(key, { rowId: data.id, placement, row: { id: data.id, author_id: user.id } });
+  }
+
   /* ---------- Cartas ---------- */
   function reload() {
     if (!user) return Promise.resolve();
@@ -206,8 +287,7 @@
         rows = rows.concat(data || []);
         if (!data || data.length < PAGE) break;
       }
-      if (rows.length) ui.setAdminSupport?.('placement' in rows[0]);
-      const cards = await withImages(rows);
+      const cards = await withImages(splitPlaceRows(rows));
       if (seq === loadSeq && user) ui.setCards(cards);
     })();
     latestLoad = run;
@@ -226,19 +306,24 @@
     if (!data || !data.length) throw new Error(text);
   }
 
-  ui.handlers.create = async (content, file) => {
+  ui.handlers.create = async (input, file) => {
+    const { placement, ...content } = input;
     const path = await uploadImage(file);
     const { data, error } = await client.from('orbit_cards').insert({ ...content, author_id: user.id, image_path: path }).select('id').single();
     if (error) {
       await removeImages([path]);
       throw new Error(friendly(error, 'No se pudo guardar la carta.'));
     }
+    if (placement && role === 'admin') {
+      try { await savePlacement(data.id, placement); } catch (placeError) { ui.toast?.(placeError.message); }
+    }
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CARTA AÑADIDA PARA LAS DOS', 'ok');
     return data.id;
   };
 
-  ui.handlers.update = async (card, content, { file, removeImage }) => {
+  ui.handlers.update = async (card, input, { file, removeImage }) => {
+    const { placement, ...content } = input;
     const newPath = file ? await uploadImage(file) : null;
     const imagePath = newPath || (removeImage ? null : card.image_path || null);
     const { data, error } = await client
@@ -252,6 +337,7 @@
       ensureRows(data, 'No se pudo guardar: puede que ya no exista o que no tengas permiso para editarla.');
     }
     if (card.image_path && card.image_path !== imagePath) await removeImages([card.image_path]);
+    if ('placement' in input && role === 'admin') await savePlacement(card.id, placement);
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CAMBIOS GUARDADOS PARA LAS DOS', 'ok');
     return card.id;
@@ -262,18 +348,19 @@
     if (error) throw new Error(friendly(error, 'No se pudo retirar la carta.'));
     ensureRows(data, 'No se pudo retirar: puede que ya no exista o que no tengas permiso.');
     await removeImages([card.image_path]);
+    if (role === 'admin') await savePlacement(card.id, null).catch(() => {});
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CARTA RETIRADA DEL CIELO', 'ok');
   };
 
   // Herramientas de administración: lugar y fecha de una carta, y cuentas.
   ui.handlers.patch = async (card, fields) => {
-    const allowed = {};
-    if ('placement' in fields) allowed.placement = fields.placement;
-    if ('created_at' in fields) allowed.created_at = fields.created_at;
-    const { data, error } = await client.from('orbit_cards').update(allowed).eq('id', card.id).select('id');
-    if (error) throw new Error(friendly(error, 'No se pudo guardar el cambio.'));
-    ensureRows(data, 'No se pudo guardar: puede que la carta ya no exista o que no tengas permiso.');
+    if ('created_at' in fields) {
+      const { data, error } = await client.from('orbit_cards').update({ created_at: fields.created_at }).eq('id', card.id).select('id');
+      if (error) throw new Error(friendly(error, 'No se pudo guardar el cambio.'));
+      ensureRows(data, 'No se pudo guardar: puede que la carta ya no exista o que no tengas permiso.');
+    }
+    if ('placement' in fields) await savePlacement(card.id, fields.placement);
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CAMBIO GUARDADO PARA LAS DOS', 'ok');
   };

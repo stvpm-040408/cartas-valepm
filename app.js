@@ -658,14 +658,8 @@
 
   /* ---------- Panel de administración (solo la cuenta administradora) ---------- */
   let adminTab = 'cards';
-  let adminSupport = true;
   const ZONE_LABELS = { auto: 'Automático', near: 'Cerca de Saturno', belt: 'Cinturón de cartas', constellation: 'Constelaciones' };
   const ADMIN_LIMIT = 120;
-
-  function setAdminSupport(on) {
-    adminSupport = !!on;
-    $('adminSetup').hidden = adminSupport;
-  }
 
   function openAdmin(tab = adminTab) {
     if (state.role !== 'admin') return;
@@ -914,7 +908,6 @@
     $('moveBanner').hidden = !on;
     $('dragZone').hidden = true;
     renderer3d?.setMoveMode(on);
-    if (on && !adminSupport) toast('Para guardar lo que muevas, primero pega supabase/admin.sql en Supabase (Panel de administración).');
   }
 
   function cardByKey(key) {
@@ -1238,7 +1231,6 @@
     toast,
     attachRenderer,
     detachRenderer,
-    setAdminSupport,
     getState: () => state,
   };
 
