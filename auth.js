@@ -35,6 +35,8 @@
   const signedUrls = new Map();
 
   /* ---------- Mensajes ---------- */
+  const SETUP_TEXT = 'Falta activar las herramientas de administración en Supabase: pega el archivo supabase/admin.sql en el SQL Editor y pulsa Run.';
+
   function message(text, bad = false) {
     const node = $('authMessage');
     node.textContent = text || '';
@@ -53,6 +55,7 @@
     if (text.includes('rate limit') || text.includes('for security purposes') || text.includes('too many')) return 'Demasiados intentos seguidos. Espera un minuto y vuelve a intentarlo.';
     if (text.includes('failed to fetch') || text.includes('networkerror') || text.includes('network request failed') || text.includes('load failed')) return 'No hay conexión con la órbita. Revisa tu internet e inténtalo de nuevo.';
     if (text.includes('jwt expired') || text.includes('session') && text.includes('missing')) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
+    if ((text.includes('placement') || text.includes('orbit_admin_members') || text.includes('orbit_revoke_partner')) && (text.includes('schema cache') || text.includes('could not find') || text.includes('does not exist'))) return SETUP_TEXT;
     if (text.includes('row-level security') || text.includes('permission denied')) return 'No tienes permiso para hacer eso.';
     if (text.includes('payload too large') || text.includes('exceeded the maximum')) return 'La imagen es demasiado grande. Prueba con una de menos de 8 MB.';
     if (text.includes('invalid email') || text.includes('unable to validate email')) return 'Escribe un correo válido.';
@@ -203,6 +206,7 @@
         rows = rows.concat(data || []);
         if (!data || data.length < PAGE) break;
       }
+      if (rows.length) ui.setAdminSupport?.('placement' in rows[0]);
       const cards = await withImages(rows);
       if (seq === loadSeq && user) ui.setCards(cards);
     })();
@@ -260,6 +264,34 @@
     await removeImages([card.image_path]);
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CARTA RETIRADA DEL CIELO', 'ok');
+  };
+
+  // Herramientas de administración: lugar y fecha de una carta, y cuentas.
+  ui.handlers.patch = async (card, fields) => {
+    const allowed = {};
+    if ('placement' in fields) allowed.placement = fields.placement;
+    if ('created_at' in fields) allowed.created_at = fields.created_at;
+    const { data, error } = await client.from('orbit_cards').update(allowed).eq('id', card.id).select('id');
+    if (error) throw new Error(friendly(error, 'No se pudo guardar el cambio.'));
+    ensureRows(data, 'No se pudo guardar: puede que la carta ya no exista o que no tengas permiso.');
+    try { await reload(); } catch { scheduleReload(1000); }
+    ui.setStatus('CAMBIO GUARDADO PARA LAS DOS', 'ok');
+  };
+
+  ui.handlers.members = async () => {
+    const { data, error } = await client.rpc('orbit_admin_members');
+    if (error) throw new Error(friendly(error, 'No se pudieron cargar las cuentas.'));
+    return Array.isArray(data) ? data : [];
+  };
+
+  ui.handlers.invite = async (email) => {
+    const { error } = await client.rpc('orbit_invite_partner', { target_email: email });
+    if (error) throw new Error(friendly(error, 'No se pudo habilitar ese correo.'));
+  };
+
+  ui.handlers.revoke = async (email) => {
+    const { error } = await client.rpc('orbit_revoke_partner', { target_email: email });
+    if (error) throw new Error(friendly(error, 'No se pudo quitar ese acceso.'));
   };
 
   /* ---------- Sesión ---------- */
@@ -487,25 +519,6 @@
     await client.auth.signOut({ scope: 'local' }).catch(() => {});
     showGate();
     setMode('login');
-  });
-
-  $('inviteForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const email = $('inviteEmail').value.trim().toLowerCase();
-    const button = $('inviteSubmit');
-    button.disabled = true;
-    const node = $('inviteMessage');
-    node.classList.remove('error');
-    node.textContent = 'Habilitando…';
-    const { error } = await client.rpc('orbit_invite_partner', { target_email: email });
-    button.disabled = false;
-    if (error) {
-      node.textContent = friendly(error, 'No se pudo habilitar ese correo.');
-      node.classList.add('error');
-    } else {
-      $('inviteEmail').value = '';
-      node.textContent = 'Correo habilitado. Ahora esa persona puede crear su cuenta con su propio correo y contraseña.';
-    }
   });
 
   /* ---------- Mantener todo al día ---------- */

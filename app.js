@@ -22,6 +22,7 @@
   const handlers = {};
   let renderer3d = null;
   let removeTimer = null;
+  let suppressClickKey = null;
   let previewUrl = null;
   let motionOn = localStorage.getItem(MOTION_KEY) !== 'off';
   const fallbackView = { panX: 0, panY: 0, zoom: 1, drag: null };
@@ -90,11 +91,36 @@
     return fake.concat(real);
   }
 
+  // La persona administradora puede fijar el espacio de una carta (o moverla a mano);
+  // las demás se reparten solas con zoneLayout, de la más antigua a la más nueva.
+  const PLACE_ZONES = ['near', 'belt', 'constellation'];
+  const pinnedZone = (card) => (card?.placement && PLACE_ZONES.includes(card.placement.zone) ? card.placement.zone : null);
+  const isFreeStar = (card) => pinnedZone(card) === 'constellation' && Array.isArray(card.placement.pos);
+  let zoneMemo = { cards: null, list: [] };
+  function zoneList() {
+    if (zoneMemo.cards === state.cards) return zoneMemo.list;
+    const cards = state.cards;
+    const automatic = [];
+    cards.forEach((card, index) => { if (!pinnedZone(card)) automatic.push(index); });
+    const layout = zoneLayout(automatic.length);
+    const autoZone = new Array(cards.length);
+    automatic.forEach((cardIndex, k) => {
+      autoZone[cardIndex] = k < layout.constellation ? 'constellation' : k < layout.constellation + layout.belt ? 'belt' : 'near';
+    });
+    let inGroups = 0;
+    const list = cards.map((card, index) => {
+      const zone = pinnedZone(card) || autoZone[index];
+      if (zone !== 'constellation') return { zone, group: 0, slot: 0 };
+      // Una estrella puesta a mano en el cielo lejano no se une a ninguna constelación.
+      if (isFreeStar(card)) return { zone, group: -1, slot: 0 };
+      const at = inGroups++;
+      return { zone, group: Math.floor(at / CONSTELLATION_SIZE), slot: at % CONSTELLATION_SIZE };
+    });
+    zoneMemo = { cards, list };
+    return list;
+  }
   function zoneOf(index) {
-    const layout = zoneLayout(state.cards.length);
-    if (index < layout.constellation) return { zone: 'constellation', group: Math.floor(index / CONSTELLATION_SIZE), slot: index % CONSTELLATION_SIZE };
-    if (index < layout.constellation + layout.belt) return { zone: 'belt', group: 0, slot: 0 };
-    return { zone: 'near', group: 0, slot: 0 };
+    return zoneList()[index] || { zone: 'near', group: 0, slot: 0 };
   }
   function roman(value) {
     const table = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
@@ -105,6 +131,7 @@
   function zoneName(z) {
     if (z.zone === 'near') return 'Cerca de Saturno';
     if (z.zone === 'belt') return 'Cinturón de cartas';
+    if (z.group < 0) return 'Cielo lejano';
     return `Constelación ${roman(z.group + 1)}`;
   }
 
@@ -112,6 +139,21 @@
     const node = $(id);
     node.textContent = text || '';
     node.classList.toggle('error', !!bad);
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  function toDateInput(value) {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  // Cambia el día y conserva la hora original (para no desordenar cartas del mismo día).
+  function withDay(original, day) {
+    const [y, m, d] = String(day).split('-').map(Number);
+    if (!y || !m || !d) return null;
+    const base = new Date(original);
+    const out = Number.isNaN(base.getTime()) ? new Date() : base;
+    out.setFullYear(y, m - 1, d);
+    return out.toISOString();
   }
 
   function formatDate(value) {
@@ -161,6 +203,8 @@
         label.className = 'celestial-name';
         el.append(orb, label);
         el.addEventListener('click', () => {
+          // Al soltar una carta arrastrada no se abre.
+          if (suppressClickKey === key) { suppressClickKey = null; return; }
           const at = state.cards.findIndex((c, i) => keyOf(c, i) === key);
           if (at >= 0) select(at);
         });
@@ -192,6 +236,7 @@
     if (renderer3d) {
       renderer3d.setBodies(state.cards.map((card, index) => ({
         ...zoneOf(index),
+        placement: card.placement || null,
         key: keyOf(card, index),
         type: isStar(card) ? 'star' : 'moon',
         color: safeColor(card.color),
@@ -247,8 +292,8 @@
     $('cardDetails').hidden = view !== 'details';
     $('cardComposer').hidden = view !== 'composer';
     $('cardIndex').hidden = view !== 'index';
-    $('adminTools').hidden = !(view === 'index' && state.role === 'admin');
-    $('cardPanel').setAttribute('aria-label', view === 'index' ? 'Índice de cartas' : view === 'composer' ? 'Editor de carta' : 'Carta seleccionada');
+    $('adminPanel').hidden = view !== 'admin';
+    $('cardPanel').setAttribute('aria-label', view === 'index' ? 'Índice de cartas' : view === 'admin' ? 'Panel de administración' : view === 'composer' ? 'Editor de carta' : 'Carta seleccionada');
   }
 
   function closeDrawer() {
@@ -348,7 +393,7 @@
       groups.get(id).items.push(index);
     });
     const rank = (group) => (group.zone.zone === 'near' ? 1e9 : group.zone.zone === 'belt' ? 1e8 : group.zone.group);
-    const showHeaders = zoneLayout(state.cards.length).near < state.cards.length;
+    const showHeaders = zoneList().some((z) => z.zone !== 'near');
     [...groups.values()].sort((a, b) => rank(b) - rank(a)).forEach((group) => {
       if (showHeaders) {
         const header = document.createElement('li');
@@ -506,6 +551,12 @@
       updateNoteCount();
     }
     updateFileName();
+    const admin = state.role === 'admin';
+    $('adminFields').hidden = !admin;
+    if (admin) {
+      $('placeZone').value = pinnedZone(card) || 'auto';
+      $('cardDate').value = toDateInput(card ? card.created_at : new Date());
+    }
     $('composerHeading').textContent = mode === 'new' ? 'Crear una carta nueva' : 'Editar esta carta';
     $('panelEyebrow').textContent = mode === 'new' ? 'NUEVA CARTA' : 'EDITANDO CARTA';
     $('add').hidden = mode !== 'new';
@@ -546,6 +597,16 @@
     const removeImage = $('removeImage').checked;
     const editing = mode === 'edit' ? state.cards[state.selected] : null;
     if (mode === 'edit' && !editing) return;
+    if (state.role === 'admin') {
+      // Solo se envía lo que cambió, para no tocar lo que no hace falta.
+      const zone = $('placeZone').value;
+      if (zone !== (pinnedZone(editing) || 'auto')) content.placement = zone === 'auto' ? null : { zone };
+      const day = $('cardDate').value;
+      if (day && day !== toDateInput(editing ? editing.created_at : new Date())) {
+        const when = withDay(editing ? editing.created_at : new Date().toISOString(), day);
+        if (when) content.created_at = when;
+      }
+    }
     setBusy(true);
     say('actionMessage', mode === 'new' ? 'Guardando tu carta en la órbita…' : 'Guardando los cambios…');
     try {
@@ -594,6 +655,331 @@
     }
   }
 
+
+  /* ---------- Panel de administración (solo la cuenta administradora) ---------- */
+  let adminTab = 'cards';
+  let adminSupport = true;
+  const ZONE_LABELS = { auto: 'Automático', near: 'Cerca de Saturno', belt: 'Cinturón de cartas', constellation: 'Constelaciones' };
+  const ADMIN_LIMIT = 120;
+
+  function setAdminSupport(on) {
+    adminSupport = !!on;
+    $('adminSetup').hidden = adminSupport;
+  }
+
+  function openAdmin(tab = adminTab) {
+    if (state.role !== 'admin') return;
+    state.composing = null;
+    disarmRemove();
+    setMoveMode(false);
+    showView('admin');
+    $('panelEyebrow').textContent = 'ADMINISTRACIÓN';
+    switchAdminTab(tab);
+    openDrawer();
+    $('cardPanel').querySelector('.drawer-body').scrollTop = 0;
+  }
+
+  function switchAdminTab(tab) {
+    adminTab = tab;
+    $('tabCards').classList.toggle('active', tab === 'cards');
+    $('tabAccounts').classList.toggle('active', tab === 'accounts');
+    $('tabCards').setAttribute('aria-selected', String(tab === 'cards'));
+    $('tabAccounts').setAttribute('aria-selected', String(tab === 'accounts'));
+    $('adminCardsPane').hidden = tab !== 'cards';
+    $('adminAccountsPane').hidden = tab !== 'accounts';
+    if (tab === 'cards') renderAdminCards();
+    else loadMembers();
+  }
+
+  function zoneSelect(card) {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `Espacio de «${card.name}»`);
+    const current = pinnedZone(card) || 'auto';
+    for (const [value, label] of Object.entries(ZONE_LABELS)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value === 'auto' ? 'Automático' : label;
+      select.appendChild(option);
+    }
+    if (current === 'constellation' && isFreeStar(card)) {
+      const option = document.createElement('option');
+      option.value = 'free';
+      option.textContent = 'Cielo lejano (movida a mano)';
+      select.appendChild(option);
+      select.value = 'free';
+    } else {
+      select.value = current;
+    }
+    return select;
+  }
+
+  async function adminPatch(card, fields, done) {
+    say('adminMessage', 'Guardando…');
+    try {
+      await handlers.patch(card, fields);
+      say('adminMessage', done);
+    } catch (error) {
+      say('adminMessage', error?.message || 'No se pudo guardar el cambio.', true);
+      renderAdminCards();
+    }
+  }
+
+  function renderAdminCards() {
+    const list = $('adminCards');
+    const scroll = $('cardPanel').querySelector('.drawer-body').scrollTop;
+    const query = normalize($('adminSearch').value.trim());
+    list.textContent = '';
+    const matches = [];
+    for (let index = state.cards.length - 1; index >= 0; index--) {
+      const card = state.cards[index];
+      if (card.demo) continue;
+      if (query && !normalize(`${card.name} ${card.note} ${card.tag}`).includes(query)) continue;
+      matches.push(index);
+    }
+    for (const index of matches.slice(0, ADMIN_LIMIT)) {
+      const card = state.cards[index];
+      const item = document.createElement('li');
+      item.className = 'admin-item';
+      item.dataset.id = String(card.id);
+      const head = document.createElement('div');
+      head.className = 'admin-item-head';
+      const glyph = document.createElement('span');
+      glyph.className = `index-glyph ${isStar(card) ? 'type-star' : 'type-moon'}`;
+      glyph.style.setProperty('--body', safeColor(card.color));
+      glyph.setAttribute('aria-hidden', 'true');
+      const text = document.createElement('span');
+      text.className = 'index-text';
+      const name = document.createElement('strong');
+      name.textContent = card.name;
+      const meta = document.createElement('small');
+      meta.textContent = `${zoneName(zoneOf(index))} · ${ownerText(card)}`;
+      text.append(name, meta);
+      head.append(glyph, text);
+
+      const controls = document.createElement('div');
+      controls.className = 'admin-item-controls';
+      const zone = zoneSelect(card);
+      zone.addEventListener('change', () => {
+        if (zone.value === 'free') return;
+        const placement = zone.value === 'auto' ? null : { zone: zone.value };
+        adminPatch(card, { placement }, `«${card.name}» ahora está en: ${ZONE_LABELS[zone.value]}.`);
+      });
+      const date = document.createElement('input');
+      date.type = 'date';
+      date.value = toDateInput(card.created_at);
+      date.setAttribute('aria-label', `Fecha de «${card.name}»`);
+      date.addEventListener('change', () => {
+        const when = withDay(card.created_at, date.value);
+        if (when) adminPatch(card, { created_at: when }, `Fecha de «${card.name}» cambiada a ${formatDate(when)}.`);
+      });
+      const actions = document.createElement('div');
+      actions.className = 'admin-item-actions';
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'mini-button';
+      view.textContent = 'Ver';
+      view.addEventListener('click', () => select(state.cards.indexOf(card)));
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'mini-button';
+      edit.textContent = 'Editar';
+      edit.addEventListener('click', () => {
+        state.selected = state.cards.indexOf(card);
+        openComposer('edit');
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'mini-button danger';
+      remove.textContent = 'Borrar';
+      let armed = null;
+      remove.addEventListener('click', async () => {
+        if (!armed) {
+          remove.textContent = '¿Seguro? Toca otra vez';
+          remove.classList.add('armed');
+          armed = setTimeout(() => { armed = null; remove.textContent = 'Borrar'; remove.classList.remove('armed'); }, 4000);
+          return;
+        }
+        clearTimeout(armed);
+        remove.disabled = true;
+        say('adminMessage', `Quitando «${card.name}» del cielo…`);
+        try {
+          await handlers.remove(card);
+          say('adminMessage', `«${card.name}» se quitó del cielo.`);
+        } catch (error) {
+          remove.disabled = false;
+          say('adminMessage', error?.message || 'No se pudo borrar la carta.', true);
+        }
+      });
+      actions.append(view, edit, remove);
+      controls.append(zone, date, actions);
+      item.append(head, controls);
+      list.appendChild(item);
+    }
+    const hidden = matches.length - Math.min(matches.length, ADMIN_LIMIT);
+    $('adminMore').hidden = matches.length > 0 && !hidden;
+    $('adminMore').textContent = !matches.length
+      ? (query ? 'No hay cartas con ese texto.' : 'Todavía no hay cartas.')
+      : `Se muestran las ${ADMIN_LIMIT} más nuevas. Busca por nombre para encontrar las otras ${hidden}.`;
+    $('cardPanel').querySelector('.drawer-body').scrollTop = scroll;
+  }
+
+  const ROLE_LABELS = { admin: 'Administración', partner: 'Cuenta de ella' };
+  const STATUS_LABELS = { activa: 'Activa', 'sin confirmar': 'Falta confirmar su correo', pendiente: 'Habilitada · aún no crea su cuenta' };
+
+  async function loadMembers() {
+    const list = $('adminMembers');
+    say('membersMessage', 'Cargando cuentas…');
+    try {
+      const members = await handlers.members();
+      list.textContent = '';
+      for (const member of members) {
+        const item = document.createElement('li');
+        item.className = 'admin-item member-item';
+        const text = document.createElement('span');
+        text.className = 'index-text';
+        const email = document.createElement('strong');
+        email.textContent = member.email;
+        const meta = document.createElement('small');
+        meta.textContent = `${ROLE_LABELS[member.role] || member.role} · ${STATUS_LABELS[member.status] || member.status}`;
+        text.append(email, meta);
+        item.appendChild(text);
+        if (member.role === 'partner') {
+          const revoke = document.createElement('button');
+          revoke.type = 'button';
+          revoke.className = 'mini-button danger';
+          revoke.textContent = 'Quitar acceso';
+          let armed = null;
+          revoke.addEventListener('click', async () => {
+            if (!armed) {
+              revoke.textContent = '¿Seguro? Toca otra vez';
+              revoke.classList.add('armed');
+              armed = setTimeout(() => { armed = null; revoke.textContent = 'Quitar acceso'; revoke.classList.remove('armed'); }, 4000);
+              return;
+            }
+            clearTimeout(armed);
+            revoke.disabled = true;
+            try {
+              await handlers.revoke(member.email);
+              await loadMembers();
+              say('membersMessage', `${member.email} ya no puede entrar. Sus cartas siguen en el cielo.`);
+            } catch (error) {
+              revoke.disabled = false;
+              say('membersMessage', error?.message || 'No se pudo quitar ese acceso.', true);
+            }
+          });
+          item.appendChild(revoke);
+        }
+        list.appendChild(item);
+      }
+      say('membersMessage', members.length ? '' : 'Todavía no hay cuentas.');
+    } catch (error) {
+      say('membersMessage', error?.message || 'No se pudieron cargar las cuentas.', true);
+    }
+  }
+
+  async function inviteEmail(event) {
+    event.preventDefault();
+    const email = $('inviteEmail').value.trim().toLowerCase();
+    if (!email) return;
+    $('inviteSubmit').disabled = true;
+    say('inviteMessage', 'Habilitando…');
+    try {
+      await handlers.invite(email);
+      $('inviteEmail').value = '';
+      say('inviteMessage', 'Correo habilitado. Si esa persona ya tenía cuenta, ya puede entrar; si no, puede crearla con su correo.');
+      loadMembers();
+    } catch (error) {
+      say('inviteMessage', error?.message || 'No se pudo habilitar ese correo.', true);
+    } finally {
+      $('inviteSubmit').disabled = false;
+    }
+  }
+
+  /* ---------- Mover cartas a mano (solo administración, en el cielo 3D) ---------- */
+  state.moveMode = false;
+  const ZONE_DROP = { near: 'CERCA DE SATURNO', belt: 'CINTURÓN DE CARTAS', constellation: 'CIELO LEJANO' };
+  let drag = null;
+
+  function syncMoveButton() {
+    $('moveMode').hidden = !(state.role === 'admin' && renderer3d);
+  }
+
+  function setMoveMode(on) {
+    on = !!on && state.role === 'admin' && !!renderer3d;
+    if (on === state.moveMode) return;
+    state.moveMode = on;
+    if (on && drawerIsOpen()) closeDrawer();
+    document.body.classList.toggle('move-mode', on);
+    $('moveMode').setAttribute('aria-pressed', String(on));
+    $('moveBanner').hidden = !on;
+    $('dragZone').hidden = true;
+    renderer3d?.setMoveMode(on);
+    if (on && !adminSupport) toast('Para guardar lo que muevas, primero pega supabase/admin.sql en Supabase (Panel de administración).');
+  }
+
+  function cardByKey(key) {
+    const at = state.cards.findIndex((c, i) => keyOf(c, i) === key);
+    return at >= 0 ? state.cards[at] : null;
+  }
+
+  function startCardDrag(event) {
+    if (!state.moveMode || !renderer3d || event.button > 0) return;
+    const el = event.target.closest?.('.celestial-card');
+    if (!el) return;
+    drag = { key: el.dataset.key, el, x: event.clientX, y: event.clientY, moving: false, pointer: event.pointerId };
+    try { el.setPointerCapture(event.pointerId); } catch { /* sin captura */ }
+  }
+
+  function moveCardDrag(event) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    if (!drag.moving) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+      const card = cardByKey(drag.key);
+      if (!card || card.demo) {
+        toast('Las cartas de ejemplo no se pueden mover.');
+        drag = null;
+        return;
+      }
+      drag.moving = renderer3d.beginDrag(drag.key);
+      if (!drag.moving) { drag = null; return; }
+      drag.el.classList.add('dragging');
+    }
+    event.preventDefault();
+    const info = renderer3d.dragTo(event.clientX, event.clientY);
+    const label = $('dragZone');
+    if (info) {
+      label.textContent = ZONE_DROP[info.zone] || '';
+      label.style.transform = `translate(${Math.round(event.clientX + 16)}px, ${Math.round(event.clientY - 34)}px)`;
+      label.hidden = false;
+    }
+  }
+
+  async function endCardDrag(event) {
+    if (!drag || (event && event.pointerId !== drag.pointer)) return;
+    const { key, el, moving } = drag;
+    drag = null;
+    $('dragZone').hidden = true;
+    el.classList.remove('dragging');
+    if (!moving) return;
+    if (event?.type === 'pointercancel') {
+      renderer3d?.endDrag();
+      renderer3d?.releaseDrag(key);
+      return;
+    }
+    suppressClickKey = key;
+    setTimeout(() => { if (suppressClickKey === key) suppressClickKey = null; }, 400);
+    const placement = renderer3d?.endDrag();
+    const card = cardByKey(key);
+    if (!placement || !card) { renderer3d?.releaseDrag(key); return; }
+    try {
+      await handlers.patch(card, { placement });
+      toast(`«${card.name}» se quedó en: ${ZONE_DROP[placement.zone].toLowerCase()}.`);
+    } catch (error) {
+      renderer3d?.releaseDrag(key);
+      toast(error?.message || 'No se pudo guardar el lugar de la carta.');
+    }
+  }
+
   /* ---------- API usada por auth.js y por el Saturno 3D ---------- */
   function setCards(list) {
     const previous = state.cards[state.selected];
@@ -635,6 +1021,7 @@
       fillDetails(state.cards[state.selected]);
     }
     if (drawerIsOpen() && state.view === 'index') renderIndex();
+    if (drawerIsOpen() && state.view === 'admin' && adminTab === 'cards') renderAdminCards();
     renderBodies();
   }
 
@@ -647,8 +1034,13 @@
     document.body.classList.toggle('signed-in', signedIn);
     $('signedEmail').textContent = state.user?.email || '';
     $('roleLabel').textContent = state.role === 'admin' ? 'ADMINISTRACIÓN' : signedIn ? 'CUENTA COMPARTIDA' : '';
-    $('adminTools').hidden = !(state.view === 'index' && state.role === 'admin');
     $('partnerPreview').hidden = state.role !== 'admin';
+    $('openAdmin').hidden = state.role !== 'admin';
+    syncMoveButton();
+    if (state.role !== 'admin') {
+      setMoveMode(false);
+      if (state.view === 'admin') closeDrawer();
+    }
     renderer3d?.setShowcase(!signedIn);
     if (!signedIn) {
       state.cards = [];
@@ -672,6 +1064,7 @@
 
   function attachRenderer(api) {
     renderer3d = api;
+    syncMoveButton();
     document.body.classList.add('three-ready');
     $('moons').style.transform = '';
     api.setMotion(motionOn);
@@ -681,13 +1074,26 @@
   }
 
   function detachRenderer() {
+    setMoveMode(false);
     renderer3d = null;
+    syncMoveButton();
     document.body.classList.remove('three-ready');
     renderBodies();
   }
 
   /* ---------- Eventos ---------- */
   $('newCard').addEventListener('click', () => openComposer('new'));
+  $('openAdmin').addEventListener('click', () => openAdmin());
+  $('tabCards').addEventListener('click', () => switchAdminTab('cards'));
+  $('tabAccounts').addEventListener('click', () => switchAdminTab('accounts'));
+  $('adminSearch').addEventListener('input', renderAdminCards);
+  $('inviteForm').addEventListener('submit', inviteEmail);
+  $('moveMode').addEventListener('click', () => setMoveMode(!state.moveMode));
+  $('moveDone').addEventListener('click', () => setMoveMode(false));
+  $('moons').addEventListener('pointerdown', startCardDrag);
+  $('moons').addEventListener('pointermove', moveCardDrag);
+  $('moons').addEventListener('pointerup', endCardDrag);
+  $('moons').addEventListener('pointercancel', endCardDrag);
   $('emptyNew').addEventListener('click', () => openComposer('new'));
   $('editSelected').addEventListener('click', () => openComposer('edit'));
   $('add').addEventListener('click', () => save('new'));
@@ -753,7 +1159,8 @@
     if (!state.user) return;
     const typing = event.target.closest?.('input, textarea, [contenteditable]');
     if (event.key === 'Escape') {
-      if (!$('partnerModal').hidden) closePreview();
+      if (state.moveMode) setMoveMode(false);
+      else if (!$('partnerModal').hidden) closePreview();
       else if (drawerIsOpen() && !state.busy) closeDrawer();
       return;
     }
@@ -831,6 +1238,7 @@
     toast,
     attachRenderer,
     detachRenderer,
+    setAdminSupport,
     getState: () => state,
   };
 

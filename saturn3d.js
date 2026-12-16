@@ -52,6 +52,7 @@ function startSaturn() {
     motion: true,
     hovering: false,
     showcase: true,
+    moveMode: false,
     drawerOpen: false,
     shiftX: 0,
     shiftY: 0,
@@ -823,7 +824,7 @@ function startSaturn() {
     constellationLines.clear();
     const groups = new Map();
     for (const body of bodies.values()) {
-      if (!body.far || body.zone !== 'constellation') continue;
+      if (!body.far || body.zone !== 'constellation' || body.group < 0) continue;
       if (!groups.has(body.group)) groups.set(body.group, []);
       groups.get(body.group)[body.slot] = body;
     }
@@ -895,6 +896,19 @@ function startSaturn() {
   farHalo.renderOrder = 7;
   scene.add(farHalo);
 
+  // Lugar elegido o movido a mano por la persona administradora (columna placement).
+  const placementKey = (placement) => (placement ? JSON.stringify(placement) : '');
+  function manualOrbit(placement) {
+    if (!placement || typeof placement.u !== 'number' || typeof placement.phase !== 'number') return null;
+    if (!Number.isFinite(placement.u) || !Number.isFinite(placement.phase)) return null;
+    return { u: clamp(placement.u, 0, 1), phase: placement.phase };
+  }
+  function manualPosition(placement) {
+    const pos = placement?.pos;
+    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(Number.isFinite)) return null;
+    return new THREE.Vector3(pos[0], pos[1], pos[2]);
+  }
+
   function setBeltOrbit(body) {
     const [min, max] = beltRange();
     body.a = min + body.u * (max - min);
@@ -923,16 +937,27 @@ function startSaturn() {
       lastStyle: { transform: '', z: '', hit: '', occluded: null },
     };
     body.anchor = new THREE.Object3D();
+    body.pKey = placementKey(item.placement);
     if (item.zone === 'belt') {
       const euler = new THREE.Euler((rand() - 0.5) * 0.2, rand() * Math.PI * 2, 0, 'YXZ');
       body.e1 = new THREE.Vector3(1, 0, 0).applyEuler(euler);
       body.e2 = new THREE.Vector3(0, 0, 1).applyEuler(euler);
       body.lift = (rand() - 0.5) * 2.5;
+      const manual = manualOrbit(item.placement);
+      if (manual) {
+        // Puesta a mano: órbita plana que pasa justo por donde la soltaron.
+        body.u = manual.u;
+        body.phase = manual.phase;
+        body.e1.set(1, 0, 0);
+        body.e2.set(0, 0, 1);
+        body.lift = 0;
+      }
       body.zoneScale = 0.62;
       setBeltOrbit(body);
       system.add(body.anchor);
     } else {
-      body.home = constellationShape(body.group).points[body.slot % CONSTELLATION_SIZE].clone();
+      body.home = manualPosition(item.placement)
+        || constellationShape(Math.max(0, body.group)).points[body.slot % CONSTELLATION_SIZE].clone();
       body.anchor.position.copy(body.home);
       body.zoneScale = 2.5;
       constellationGroup.add(body.anchor);
@@ -999,6 +1024,14 @@ function startSaturn() {
     body.pivot = new THREE.Object3D();
     body.pivot.rotation.order = 'YXZ';
     body.pivot.rotation.set((rand() - 0.5) * 0.36, rand() * Math.PI * 2, 0);
+    body.pKey = placementKey(item.placement);
+    const manual = manualOrbit(item.placement);
+    if (manual) {
+      // Puesta a mano: órbita plana que pasa justo por donde la soltaron.
+      body.u = manual.u;
+      body.phase = manual.phase;
+      body.pivot.rotation.set(0, 0, 0);
+    }
     system.add(body.pivot);
 
     body.anchor = new THREE.Group();
@@ -1077,7 +1110,7 @@ function startSaturn() {
       const zone = item.zone || 'near';
       let body = bodies.get(item.key);
       let from = null;
-      if (body && (body.type !== item.type || body.zone !== zone || body.group !== (item.group || 0) || body.slot !== (item.slot || 0))) {
+      if (body && (body.type !== item.type || body.zone !== zone || body.group !== (item.group || 0) || body.slot !== (item.slot || 0) || body.pKey !== placementKey(item.placement))) {
         // Cambia de zona o de forma: se recrea y viaja suavemente a su nuevo lugar.
         from = body.anchor.getWorldPosition(new THREE.Vector3());
         disposeBody(body);
@@ -1425,7 +1458,16 @@ function startSaturn() {
 
   /* ---------- Posición de cada cuerpo según su zona ---------- */
   const placeTarget = new THREE.Vector3();
+  const dragWorld = new THREE.Vector3();
   function placeBody(body, dt) {
+    if (body.dragPoint) {
+      dragWorld.copy(body.dragPoint);
+      system.localToWorld(dragWorld);
+      body.anchor.parent.worldToLocal(dragWorld);
+      body.anchor.position.copy(dragWorld);
+      body.blend = 1;
+      return;
+    }
     if (body.zone === 'belt') {
       const angle = body.phase + body.omega * state.simTime;
       placeTarget.copy(body.e1).multiplyScalar(Math.cos(angle) * body.a).addScaledVector(body.e2, Math.sin(angle) * body.a);
@@ -1455,7 +1497,7 @@ function startSaturn() {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     const reduce = reduceMotionQuery.matches;
-    const targetScale = state.motion && !reduce && !state.hovering && !state.drawerOpen ? 1 : 0;
+    const targetScale = state.motion && !reduce && !state.hovering && !state.drawerOpen && !state.moveMode ? 1 : 0;
     state.timeScale += (targetScale - state.timeScale) * Math.min(1, dt * 4);
     state.simTime += dt * state.timeScale;
     if (!reduce) starUniforms.uTime.value += dt;
@@ -1582,6 +1624,86 @@ function startSaturn() {
     renderer.setAnimationLoop(frame);
   });
 
+  /* ---------- Mover cartas a mano (solo administración) ---------- */
+  const dragRaycaster = new THREE.Raycaster();
+  const dragNdc = new THREE.Vector2();
+  const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const dragInverse = new THREE.Matrix4();
+  let dragging = null;
+
+  // Punto del plano de las órbitas (coordenadas del sistema) bajo el dedo o el ratón.
+  function pointerToSystem(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    dragNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    dragRaycaster.setFromCamera(dragNdc, camera);
+    system.updateWorldMatrix(true, false);
+    dragInverse.copy(system.matrixWorld).invert();
+    const ray = dragRaycaster.ray.clone().applyMatrix4(dragInverse);
+    const hit = new THREE.Vector3();
+    if (!ray.intersectPlane(dragPlane, hit)) return null;
+    const d = Math.hypot(hit.x, hit.z);
+    if (d > 900) hit.multiplyScalar(900 / d);
+    return hit;
+  }
+
+  // Convierte el lugar donde se soltó en un "placement" que se guarda para las dos.
+  function placementAt(point) {
+    const d = Math.hypot(point.x, point.z);
+    const angle = Math.atan2(point.z, point.x);
+    const [n0, n1] = orbitRange();
+    const [b0, b1] = beltRange();
+    const round = (value, digits = 4) => Number(value.toFixed(digits));
+    if (d <= (n1 + b0) / 2) {
+      const u = clamp((d - n0) / (n1 - n0), 0, 1);
+      const a = n0 + u * (n1 - n0);
+      const omega = 0.05 * Math.pow(30 / (state.portrait ? a * 1.1 : a), 1.5);
+      return { zone: 'near', u: round(u), phase: round(angle - omega * state.simTime) };
+    }
+    if (d <= b1 + 40) {
+      const u = clamp((d - b0) / (b1 - b0), 0, 1);
+      const a = b0 + u * (b1 - b0);
+      const omega = 0.05 * Math.pow(30 / a, 1.5);
+      return { zone: 'belt', u: round(u), phase: round(angle - omega * state.simTime) };
+    }
+    // Más lejos: una estrella libre en el cielo lejano (gira despacio con las constelaciones).
+    constellationGroup.updateWorldMatrix(true, false);
+    const local = constellationGroup.worldToLocal(system.localToWorld(point.clone()));
+    return { zone: 'constellation', pos: [round(local.x, 1), round(local.y, 1), round(local.z, 1)] };
+  }
+
+  function beginDrag(key) {
+    const body = bodies.get(key);
+    if (!body) return false;
+    if (dragging && dragging.body !== body) dragging.body.dragPoint = null;
+    dragging = { body, placement: null };
+    return true;
+  }
+  function dragTo(clientX, clientY) {
+    if (!dragging) return null;
+    // Si la carta se recreó mientras se arrastraba (llegó una actualización), seguir con la nueva.
+    dragging.body = bodies.get(dragging.body.key) || dragging.body;
+    const point = pointerToSystem(clientX, clientY);
+    if (!point) return dragging.placement ? { zone: dragging.placement.zone } : null;
+    dragging.body.dragPoint = point;
+    dragging.placement = placementAt(point);
+    return { zone: dragging.placement.zone };
+  }
+  function endDrag() {
+    if (!dragging) return null;
+    const { placement } = dragging;
+    dragging = null;
+    return placement;
+  }
+  // Si no se pudo guardar, la carta vuelve suavemente a su lugar.
+  function releaseDrag(key) {
+    const body = bodies.get(key);
+    if (!body?.dragPoint) return;
+    body.dragPoint = null;
+    body.blendFrom = body.anchor.position.clone();
+    body.blend = 0;
+  }
+
   /* ---------- API para la interfaz ---------- */
   const api = {
     setBodies,
@@ -1618,6 +1740,17 @@ function startSaturn() {
     setShowcase(on) {
       state.showcase = !!on;
     },
+    setMoveMode(on) {
+      state.moveMode = !!on;
+      if (!on && dragging) {
+        releaseDrag(dragging.body.key);
+        dragging = null;
+      }
+    },
+    beginDrag,
+    dragTo,
+    endDrag,
+    releaseDrag,
   };
 
   renderer.setAnimationLoop(frame);

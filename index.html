@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=saturno-3d-9">
+  <link rel="stylesheet" href="styles.css?v=saturno-3d-10">
   <script type="importmap">
     {
       "imports": {
@@ -46,6 +46,7 @@
       <div class="top-actions">
         <button class="counter" id="openIndex" type="button" aria-label="Ver todas las cartas" title="Ver todas las cartas"><b id="count">00</b> <span class="count-word">CARTAS</span> <span class="counter-icon" aria-hidden="true">☰</span></button>
         <span class="role-chip" id="roleLabel"></span>
+        <button class="quiet-button admin-open" id="openAdmin" type="button" title="Panel de administración" aria-label="Abrir el panel de administración" hidden><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="admin-word">Administrar</span></button>
         <button class="quiet-button" id="partnerPreview" type="button" title="Así ve ella la órbita" hidden><span class="preview-icon" aria-hidden="true">◑</span><span class="preview-word">Vista de ella</span></button>
         <button class="primary-button" id="newCard" type="button">＋ <span class="new-word">Nueva carta</span></button>
         <div class="account"><span class="account-email" id="signedEmail"></span><button class="icon-button" id="signOut" type="button" title="Cerrar sesión" aria-label="Cerrar sesión">↗</button></div>
@@ -64,12 +65,15 @@
     </div>
     <div class="toast-stack" id="toasts" aria-live="polite"></div>
     <a class="demo-banner" id="demoBanner" href="./" hidden>VISTA DE EJEMPLO · <span id="demoCount">150</span> CARTAS INVENTADAS, NO SE GUARDAN · <strong>SALIR</strong></a>
+    <div class="move-banner" id="moveBanner" hidden><span>MOVER CARTAS · ARRASTRA UNA LUNA O ESTRELLA A OTRO LUGAR</span><button type="button" id="moveDone">Listo</button></div>
+    <div class="drag-zone" id="dragZone" hidden></div>
     <div class="live-status" id="local" data-tone="busy" role="status">CONECTANDO CON LA ÓRBITA</div>
     <div class="scene-controls" aria-label="Controles del universo">
       <button id="zoomIn" type="button" aria-label="Acercar" title="Acercar">＋</button>
       <button id="zoomOut" type="button" aria-label="Alejar" title="Alejar">−</button>
       <button id="recenter" type="button" aria-label="Volver a la vista inicial" title="Vista inicial">⌖</button>
       <button id="overview" type="button" aria-label="Ver todo el cielo" title="Ver todo el cielo"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="2.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(-18 12 12)"/><circle cx="4" cy="5" r=".9" fill="currentColor" stroke="none"/><circle cx="19.5" cy="4" r=".9" fill="currentColor" stroke="none"/><circle cx="20" cy="19" r=".9" fill="currentColor" stroke="none"/><circle cx="5" cy="20" r=".9" fill="currentColor" stroke="none"/></svg></button>
+      <button id="moveMode" type="button" aria-pressed="false" aria-label="Mover cartas a mano" title="Mover cartas a mano" hidden><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg></button>
       <button id="toggleMotion" type="button" aria-pressed="false" aria-label="Pausar el movimiento de las órbitas" title="Pausar órbitas">❚❚</button>
     </div>
 
@@ -104,6 +108,10 @@
             <div class="field"><label for="cardImage">Foto o imagen · opcional</label><input id="cardImage" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"><label class="file-pick" id="cardImagePick" for="cardImage"><span class="file-pick-button" id="cardImageButton">Elegir foto</span><span class="file-pick-name" id="cardImageName">Ninguna foto elegida</span></label><img class="image-preview" id="imagePreview" alt="Vista previa de la imagen" hidden><label class="check-row" id="removeImageRow" hidden><input type="checkbox" id="removeImage"> Quitar la foto actual</label></div>
             <div class="field"><label for="color">Color</label><input id="color" type="color" value="#d9b38c"></div>
           </div>
+          <div class="field-row admin-fields" id="adminFields" hidden>
+            <div class="field"><label for="placeZone">Espacio en el cielo</label><select id="placeZone"><option value="auto">Automático</option><option value="near">Cerca de Saturno</option><option value="belt">Cinturón de cartas</option><option value="constellation">Constelaciones</option></select></div>
+            <div class="field"><label for="cardDate">Fecha de la carta</label><input id="cardDate" type="date"></div>
+          </div>
           <div class="composer-actions"><button class="primary-button" id="add" type="button">Poner en órbita</button><button class="primary-button" id="update" type="button" hidden>Guardar cambios</button><button class="quiet-button" id="cancelComposer" type="button">Cancelar</button></div>
           <button class="quiet-button danger-button" id="remove" type="button" hidden>Quitar del cielo</button>
           <div class="action-message" id="actionMessage" aria-live="polite"></div>
@@ -114,11 +122,28 @@
           <input class="index-search" id="indexSearch" type="search" placeholder="Buscar por nombre, mensaje o etiqueta" aria-label="Buscar cartas" autocomplete="off">
           <ul class="index-list" id="indexList"></ul>
           <p class="index-empty" id="indexEmpty" hidden>No hay cartas con ese texto.</p>
-          <section class="invite-panel" id="adminTools" hidden>
-          <h3>Invitar a nuestra órbita</h3>
-          <p>Habilita su correo para que se cree una cuenta. Las dos podrán crear cartas; cada quien edita las suyas y tú puedes administrar todas.</p>
+        </section>
+
+        <section class="admin-panel" id="adminPanel" hidden>
+          <h3>Panel de administración</h3>
+          <div class="admin-tabs" role="tablist" aria-label="Secciones de administración"><button class="admin-tab active" id="tabCards" type="button" role="tab" aria-selected="true">Cartas</button><button class="admin-tab" id="tabAccounts" type="button" role="tab" aria-selected="false">Cuentas</button></div>
+          <div class="admin-setup" id="adminSetup" hidden>Para guardar el espacio de cada carta y moverlas a mano falta un paso en Supabase: abre el <b>SQL Editor</b>, pega el archivo <b>supabase/admin.sql</b> y pulsa <b>Run</b>. Las fechas ya se pueden cambiar.</div>
+          <div class="admin-pane" id="adminCardsPane">
+            <p class="admin-help">El espacio y la fecha se guardan al instante para las dos. Para mover una carta con el dedo o el ratón, usa el botón <span aria-hidden="true">✥</span> de los controles del cielo.</p>
+            <input class="index-search" id="adminSearch" type="search" placeholder="Buscar carta" aria-label="Buscar carta" autocomplete="off">
+            <ul class="admin-list" id="adminCards"></ul>
+            <p class="index-empty" id="adminMore" hidden></p>
+            <div class="action-message" id="adminMessage" aria-live="polite"></div>
+          </div>
+          <div class="admin-pane" id="adminAccountsPane" hidden>
+            <ul class="admin-list" id="adminMembers"></ul>
+            <div class="action-message" id="membersMessage" aria-live="polite"></div>
+          <section class="invite-panel" id="adminTools">
+          <h3>Habilitar un correo</h3>
+          <p>Habilita su correo para que pueda crear su cuenta. Las dos podrán crear cartas; cada quien edita las suyas y tú puedes administrar todas.</p>
           <form id="inviteForm"><div class="field"><label for="inviteEmail">Su correo</label><input id="inviteEmail" type="email" autocomplete="email" required placeholder="nombre@correo.com"></div><button class="primary-button" id="inviteSubmit" type="submit">Habilitar acceso</button><div class="action-message" id="inviteMessage" aria-live="polite"></div></form>
           </section>
+          </div>
         </section>
       </div>
     </aside>
@@ -128,7 +153,7 @@
         <div class="modal-top"><div><div class="modal-kicker">ASÍ SE VE SU ESPACIO</div><h2 id="previewTitle">La órbita de ella</h2></div><button class="close-drawer" id="closePreview" type="button" aria-label="Cerrar vista previa">×</button></div>
         <p>Ella entra con su propio correo y contraseña. Encuentra el mismo Saturno y las mismas cartas que tú. Desde esta vista puede escribir una carta, elegir si será luna o estrella y añadir una imagen.</p>
         <div class="preview-card"><div class="detail-kicker">SU PANTALLA</div><h3>El mismo cielo, desde su cuenta</h3><p>Al tocar una luna o una estrella abre su carta. El botón “＋ Nueva carta” aparece arriba, igual que para ti.</p><div class="preview-list"><div class="preview-row"><span>✦ “Lo bonito de encontrarte”</span><small>SU CARTA · PUEDE EDITAR</small></div><div class="preview-row"><span><span class="glyph-moon" aria-hidden="true"></span> “Mi universo”</span><small>TU CARTA · PUEDE VER</small></div></div></div>
-        <div class="preview-columns"><section><h4>Puede hacer</h4><p>Crear cartas, subir imágenes y editar o quitar las cartas que ella creó. Las nuevas aparecen para las dos.</p></section><section><h4>Tu acceso de administración</h4><p>Tú puedes editar y quitar cualquier carta e invitar su correo desde el índice de cartas (toca el contador de arriba).</p></section></div>
+        <div class="preview-columns"><section><h4>Puede hacer</h4><p>Crear cartas, subir imágenes y editar o quitar las cartas que ella creó. Las nuevas aparecen para las dos.</p></section><section><h4>Tu acceso de administración</h4><p>Tú puedes editar, mover, cambiar de espacio o de fecha y quitar cualquier carta, y manejar las cuentas desde el botón “Administrar”.</p></section></div>
         <button class="primary-button" id="closePreviewAction" type="button">Volver al universo</button>
       </section>
     </div>
@@ -152,9 +177,9 @@
 
   <noscript><div class="noscript">Esta página necesita JavaScript para mostrar el cielo y las cartas.</div></noscript>
 
-  <script src="app.js?v=saturno-3d-9"></script>
-  <script type="module" src="saturn3d.js?v=saturno-3d-9"></script>
+  <script src="app.js?v=saturno-3d-10"></script>
+  <script type="module" src="saturn3d.js?v=saturno-3d-10"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=saturno-3d-9"></script>
+  <script src="auth.js?v=saturno-3d-10"></script>
 </body>
 </html>

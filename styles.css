@@ -193,6 +193,44 @@ body:not(.signed-in) .demo-banner{visibility:hidden}
 .invite-panel h3{margin:0 0 6px;font-size:12px}
 .invite-panel p{margin:0;color:#aeb9c8;font-size:10px;line-height:1.6}
 .invite-panel .primary-button{width:100%;margin-top:8px}
+/* Administración */
+.admin-open{display:inline-flex;align-items:center;gap:7px;border-color:#edc98f66;color:#f3dcb5}
+.admin-open[hidden]{display:none}
+.admin-open:hover{border-color:var(--gold);color:var(--gold)}
+.field select{width:100%;border:1px solid #ffffff24;border-radius:9px;background:#070c14;color:var(--ink);padding:11px 12px;font-size:16px;outline:none}
+@media (min-width:761px){.field select{font-size:12px}}
+.admin-fields{padding:12px 12px 0;border:1px dashed #edc98f40;border-radius:12px;background:#edc98f06}
+.admin-panel h3{margin:0 0 12px;font-family:var(--serif);font-size:28px;font-weight:600;color:#fbf3e4}
+.admin-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin-bottom:12px;border:1px solid var(--line);border-radius:999px;background:#060a12}
+.admin-tab{padding:9px 10px;border:0;border-radius:999px;background:transparent;color:#aab5c4;font:10px 'DM Mono',monospace;letter-spacing:.12em;text-transform:uppercase}
+.admin-tab.active{background:linear-gradient(135deg,#efd3a4,#c99d76);color:#171920;font-weight:700}
+.admin-setup{margin:0 0 12px;padding:12px 14px;border:1px solid #f0a99f66;border-radius:12px;background:#3a14180f;color:#f6d4cf;font-size:11px;line-height:1.6}
+.admin-setup[hidden],.admin-pane[hidden]{display:none}
+.admin-help{margin:0 0 10px;color:#aeb9c8;font-size:11px;line-height:1.6}
+.admin-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.admin-item{display:grid;gap:9px;padding:11px 12px;border:1px solid #ffffff14;border-radius:12px;background:#ffffff05}
+.admin-item-head{display:flex;align-items:center;gap:11px;min-width:0}
+.admin-item-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.admin-item-controls select,.admin-item-controls input{width:100%;min-width:0;padding:8px 9px;border:1px solid #ffffff24;border-radius:8px;background:#070c14;color:var(--ink);font-size:16px;color-scheme:dark}
+@media (min-width:761px){.admin-item-controls select,.admin-item-controls input{font-size:11px}}
+.admin-item-actions{grid-column:1/-1;display:flex;gap:6px}
+.mini-button{flex:1;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#0a101b;color:#e5eaf0;font:10px 'DM Mono',monospace;letter-spacing:.08em}
+.mini-button:hover{border-color:#edc98f88;color:var(--gold)}
+.mini-button.danger{color:#ffb0a8}
+.mini-button.armed{border-color:#ff8f84;background:#3a1418;color:#ffd3cd}
+.member-item{grid-template-columns:1fr auto;align-items:center}
+.member-item .mini-button{flex:none}
+.member-item .index-text small{white-space:normal;line-height:1.5}
+/* Mover cartas a mano */
+#moveMode[aria-pressed=true]{border-color:var(--gold);color:#171920;background:linear-gradient(135deg,#efd3a4,#c99d76)}
+#moveMode[hidden]{display:none}
+.move-mode .celestial-card{cursor:grab;touch-action:none}
+.move-mode .celestial-card.dragging{cursor:grabbing}
+.move-banner{position:absolute;z-index:26;left:50%;top:calc(84px + var(--safe-t));transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border:1px solid #edc98f88;border-radius:999px;background:#0c1320ee;color:#f1e1c4;font:9px 'DM Mono',monospace;letter-spacing:.12em;white-space:nowrap;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 14px 40px #0009}
+.move-banner[hidden]{display:none}
+.move-banner button{padding:7px 14px;border:0;border-radius:999px;background:linear-gradient(135deg,#efd3a4,#c99d76);color:#171920;font-size:11px;font-weight:800}
+.drag-zone{position:fixed;z-index:70;left:0;top:0;padding:6px 10px;border:1px solid #edc98f99;border-radius:999px;background:#0c1320f0;color:var(--gold);font:9px 'DM Mono',monospace;letter-spacing:.14em;pointer-events:none;white-space:nowrap}
+.drag-zone[hidden]{display:none}
 
 /* ---------- Vista previa para la administradora ---------- */
 .modal-backdrop{position:absolute;z-index:70;inset:0;display:grid;place-items:center;padding:18px;background:#03060bd9;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
@@ -279,6 +317,10 @@ body:not(.signed-in) .demo-banner{visibility:hidden}
   .preview-icon{display:inline}
   .preview-word{display:none}
   .celestial-name{font-size:8.5px;max-width:104px}
+  .admin-open{width:36px;height:36px;padding:0;justify-content:center}
+  .admin-word{display:none}
+  .move-banner{top:calc(88px + var(--safe-t));max-width:calc(100vw - 20px);font-size:7.5px;padding:6px 6px 6px 12px;white-space:normal}
+  .drawer-open .move-banner{visibility:hidden}
 }
 @media (max-width:380px){.brand-copy{display:none}}
 
