@@ -93,6 +93,10 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #toggleMotion[aria-pressed=true]{border-color:#edc98f9c;color:var(--gold)}
 .drag-hint{position:absolute;z-index:20;left:24px;bottom:calc(27px + var(--safe-b));max-width:min(42vw,420px);color:#d2d9e2;font:9px 'DM Mono',monospace;letter-spacing:.1em;line-height:1.6;text-shadow:0 2px 8px #000;pointer-events:none;transition:opacity 1s ease}
 .sky-interacted .drag-hint{opacity:.35}
+.demo-banner{position:absolute;z-index:25;left:50%;bottom:calc(54px + var(--safe-b));transform:translateX(-50%);padding:8px 14px;border:1px solid #edc98f66;border-radius:999px;background:#0c1320dd;color:#efd9b4;font:9px 'DM Mono',monospace;letter-spacing:.12em;white-space:nowrap;text-decoration:none;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.demo-banner[hidden]{display:none}
+.demo-banner strong{color:var(--gold)}
+body:not(.signed-in) .demo-banner{visibility:hidden}
 .hint-3d{display:none}
 .three-ready .hint-2d{display:none}
 .three-ready .hint-wide{display:inline}
@@ -253,6 +257,8 @@ button.counter:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
   .scene-controls{right:12px;bottom:calc(16px + var(--safe-b))}
   .scene-controls button{width:38px;height:38px}
   .drag-hint{left:13px;bottom:calc(20px + var(--safe-b));font-size:7px;max-width:130px}
+  .demo-banner{bottom:auto;top:calc(88px + var(--safe-t));font-size:7px;padding:7px 11px}
+  .drawer-open .demo-banner{visibility:hidden}
   .live-status{bottom:auto;top:calc(64px + var(--safe-t));font-size:7px}
   .empty-sky{bottom:calc(80px + var(--safe-b));width:calc(100vw - 120px)}
   .drawer{top:calc(62px + var(--safe-t));right:8px;bottom:8px;width:calc(100vw - 16px)}

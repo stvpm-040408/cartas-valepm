@@ -30,21 +30,70 @@
   const keyOf = (card, index) => String(card.id ?? `local-${index}`);
   const isStar = (card) => card?.body_type === 'star';
   const safeColor = (value) => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : DEFAULT_COLOR);
-  const canEdit = (card) => !!card && !!state.user && (state.role === 'admin' || card.author_id === state.user.id);
+  const canEdit = (card) => !!card && !card.demo && !!state.user && (state.role === 'admin' || card.author_id === state.user.id);
   const drawerIsOpen = () => $('cardPanel').classList.contains('open');
   const hoverDevice = matchMedia('(hover: hover)');
 
   /* ---------- Zonas del cielo ----------
-     Las 12 cartas más nuevas orbitan cerca de Saturno; las 48 siguientes forman el cinturón;
-     las más antiguas se agrupan en constelaciones de 8. Es igual en todos los dispositivos. */
+     El cielo se reparte solo y se nota desde pocas cartas: la mitad más nueva (de 4 a 12 cartas)
+     orbita cerca de Saturno; del resto, la mitad más nueva forma el cinturón (hasta 48) y las más
+     antiguas se agrupan en constelaciones de hasta 8 (nunca de 1 o 2 estrellas sueltas).
+     Solo depende del número de cartas, así que es igual en todos los dispositivos. */
   const NEAR_LIMIT = 12;
   const BELT_LIMIT = 48;
   const CONSTELLATION_SIZE = 8;
+  function zoneLayout(total) {
+    if (total <= 4) return { near: total, belt: 0, constellation: 0 };
+    const near = Math.min(NEAR_LIMIT, Math.max(4, Math.ceil(total / 2)));
+    const rest = total - near;
+    let belt = Math.min(BELT_LIMIT, Math.ceil(rest / 2));
+    let constellation = rest - belt;
+    const loose = constellation % CONSTELLATION_SIZE;
+    if (constellation < 3) { belt += constellation; constellation = 0; }
+    else if (constellation > CONSTELLATION_SIZE && loose < 3 && loose > 0) { belt += loose; constellation -= loose; }
+    return { near, belt, constellation };
+  }
+  /* ---------- Vista de ejemplo (?ejemplo o ?ejemplo=200) ----------
+     Agrega cartas inventadas, solo en esta pantalla, para ver cómo se reparte un cielo lleno.
+     No se guardan, no se pueden editar ni borrar y no cuentan como nuevas. */
+  const DEMO_COUNT = (() => {
+    try {
+      const value = new URLSearchParams(location.search).get('ejemplo');
+      if (value === null) return 0;
+      const n = Math.round(Number(value));
+      return Math.min(400, Math.max(30, Number.isFinite(n) && n > 0 ? n : 150));
+    } catch { return 0; }
+  })();
+  const DEMO_NAMES = ['Primer café', 'Tu risa', 'Domingo lento', 'La lluvia', 'Nuestro viaje', 'Una canción', 'Abrazo largo', 'Buenas noches', 'El mar', 'Atardecer', 'Tu voz', 'Paseo', 'Película', 'Promesa', 'Un sueño', 'Cumpleaños', 'Flores', 'Cena juntos', 'Mensaje', 'Te pienso'];
+  const DEMO_TAGS = ['Recuerdo', 'Gracias', 'Deseo', 'Música', 'Viaje', 'Hogar', 'Noche', 'Promesa'];
+  const DEMO_COLORS = ['#d9b38c', '#a9c4e8', '#e8a9b5', '#b8d8a8', '#e8d3a9', '#c3a9e8', '#e8c1a9', '#9fd0d0'];
+  function withDemo(real) {
+    if (!DEMO_COUNT) return real;
+    const first = real.length ? Date.parse(real[0].created_at) : NaN;
+    const base = (Number.isFinite(first) ? first : Date.now()) - 86400000;
+    const fake = [];
+    for (let i = 0; i < DEMO_COUNT; i++) {
+      const round = Math.floor(i / DEMO_NAMES.length);
+      fake.push({
+        id: `ejemplo-${i}`,
+        demo: true,
+        name: `${DEMO_NAMES[i % DEMO_NAMES.length]}${round ? ` ${round + 1}` : ''}`,
+        note: 'Carta de ejemplo para ver cómo se reparte el cielo cuando hay muchas cartas. No está guardada.',
+        tag: DEMO_TAGS[i % DEMO_TAGS.length],
+        color: DEMO_COLORS[(i * 5) % DEMO_COLORS.length],
+        body_type: i % 3 === 0 ? 'star' : 'moon',
+        created_at: new Date(base - (DEMO_COUNT - 1 - i) * 86400000).toISOString(),
+        author_id: null,
+        image_path: null,
+      });
+    }
+    return fake.concat(real);
+  }
+
   function zoneOf(index) {
-    const total = state.cards.length;
-    const inConstellations = Math.max(0, total - NEAR_LIMIT - BELT_LIMIT);
-    if (index < inConstellations) return { zone: 'constellation', group: Math.floor(index / CONSTELLATION_SIZE), slot: index % CONSTELLATION_SIZE };
-    if (index < total - NEAR_LIMIT) return { zone: 'belt', group: 0, slot: 0 };
+    const layout = zoneLayout(state.cards.length);
+    if (index < layout.constellation) return { zone: 'constellation', group: Math.floor(index / CONSTELLATION_SIZE), slot: index % CONSTELLATION_SIZE };
+    if (index < layout.constellation + layout.belt) return { zone: 'belt', group: 0, slot: 0 };
     return { zone: 'near', group: 0, slot: 0 };
   }
   function roman(value) {
@@ -86,7 +135,7 @@
     try { localStorage.setItem(seenStorageKey(), JSON.stringify([...seenIds].slice(-600))); } catch { /* sin almacenamiento */ }
   }
   function isUnread(card) {
-    return !!(seenIds && state.user && card?.id && card.author_id !== state.user.id && !seenIds.has(String(card.id)));
+    return !!(seenIds && state.user && card?.id && !card.demo && card.author_id !== state.user.id && !seenIds.has(String(card.id)));
   }
   function markSeen(card) {
     if (!isUnread(card)) return;
@@ -212,12 +261,14 @@
   }
 
   function ownerText(card) {
+    if (card.demo) return 'Carta de ejemplo';
     const isOwner = card.author_id === state.user?.id;
     if (isOwner) return 'Tu carta';
     return state.role === 'admin' ? 'Carta de ella' : 'Carta de Samuel';
   }
 
   function permissionText(card) {
+    if (card.demo) return 'Esta carta es de la vista de ejemplo: solo se ve en esta pantalla y no está guardada.';
     if (state.role === 'admin') return 'Como administradora, puedes editar cualquier carta de la órbita.';
     if (card.author_id === state.user?.id) return 'Puedes editar esta carta cuando quieras. Los cambios aparecen para las dos.';
     return 'Puedes leer esta carta y crear las tuyas. Solo la persona administradora puede editarla.';
@@ -297,7 +348,7 @@
       groups.get(id).items.push(index);
     });
     const rank = (group) => (group.zone.zone === 'near' ? 1e9 : group.zone.zone === 'belt' ? 1e8 : group.zone.group);
-    const showHeaders = state.cards.length > NEAR_LIMIT;
+    const showHeaders = zoneLayout(state.cards.length).near < state.cards.length;
     [...groups.values()].sort((a, b) => rank(b) - rank(a)).forEach((group) => {
       if (showHeaders) {
         const header = document.createElement('li');
@@ -522,7 +573,7 @@
 
   async function removeSelected() {
     const card = state.cards[state.selected];
-    if (!card || state.busy) return;
+    if (!card || card.demo || state.busy) return;
     if (!removeTimer) {
       $('remove').classList.add('armed');
       $('remove').textContent = 'Toca otra vez para quitarla para siempre';
@@ -547,10 +598,10 @@
   function setCards(list) {
     const previous = state.cards[state.selected];
     const previousKey = previous ? keyOf(previous, state.selected) : null;
-    state.cards = Array.isArray(list) ? list : [];
+    state.cards = withDemo(Array.isArray(list) ? list : []);
     const ids = new Set(state.cards.map((card) => card.id));
     if (knownIds && state.user) {
-      const arrivals = state.cards.filter((card) => card.id && !knownIds.has(card.id) && card.author_id !== state.user.id);
+      const arrivals = state.cards.filter((card) => card.id && !card.demo && !knownIds.has(card.id) && card.author_id !== state.user.id);
       arrivals.forEach((card) => {
         toast(`${isStar(card) ? '✦ Nueva estrella' : '☾ Nueva luna'} en el cielo: «${card.name}»`, {
           label: 'Abrir',
@@ -564,7 +615,7 @@
     knownIds = ids;
     if (state.user && !seenIds) {
       // Primera vez en este dispositivo: lo que ya existía cuenta como leído.
-      seenIds = new Set(state.cards.filter((card) => card.id).map((card) => String(card.id)));
+      seenIds = new Set(state.cards.filter((card) => card.id && !card.demo).map((card) => String(card.id)));
       saveSeen();
     }
     state.loaded = true;
@@ -766,6 +817,11 @@
   scene.addEventListener('pointerup', endDrag);
   scene.addEventListener('pointercancel', endDrag);
   window.addEventListener('resize', () => { if (!renderer3d) layoutFallback(); });
+
+  if (DEMO_COUNT) {
+    $('demoCount').textContent = String(DEMO_COUNT);
+    $('demoBanner').hidden = false;
+  }
 
   window.OrbitUI = {
     handlers,

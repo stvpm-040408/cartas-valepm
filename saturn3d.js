@@ -704,8 +704,12 @@ function startSaturn() {
   const constellationLines = new Map();
   let farDirty = false;
   let beltCount = 0;
+  // Con pocas cartas en el cinturón, este queda más cerca y la cámara lo encuadra para que se vean;
+  // con muchas, se abre hacia afuera y rodea la escena.
+  let beltCompact = true;
 
   function beltRange() {
+    if (beltCompact) return state.portrait ? [40, 50] : [66, 80];
     return state.portrait ? [44, 68] : [70, 108];
   }
 
@@ -854,7 +858,15 @@ function startSaturn() {
       buildFarPoints(layer, 'stars', layer.starBodies);
     }
     rebuildConstellationLines();
+    const hadBelt = beltCount > 0;
+    const wasCompact = beltCompact;
     beltCount = beltLayer.moonBodies.length + beltLayer.starBodies.length;
+    beltCompact = beltCount <= 12;
+    if (beltCompact !== wasCompact) {
+      for (const body of bodies.values()) if (body.zone === 'belt') setBeltOrbit(body);
+      beltDust.scale.setScalar(beltRange()[0]);
+    }
+    if (hadBelt !== beltCount > 0 || beltCompact !== wasCompact) refitCamera();
   }
 
   function updateFarBuffers() {
@@ -1107,10 +1119,19 @@ function startSaturn() {
   function fitDistance() {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(state.baseFov / 2));
     const aspect = state.width / state.height;
-    const [, maxOrbit] = orbitRange();
+    // Encuadra las órbitas cercanas; si hay un cinturón pequeño, también ese.
+    const maxOrbit = beltCount && beltCompact ? beltRange()[1] : orbitRange()[1];
     const halfWidth = state.portrait ? maxOrbit + 1.5 : maxOrbit + 6;
     const halfHeight = state.portrait ? 40 : 36;
     return clamp(Math.max(halfWidth / (tanHalf * aspect), halfHeight / tanHalf), 50, 420);
+  }
+  // Ajusta la vista inicial cuando cambia lo que hay que encuadrar, sin mover una cámara que ya eligió la persona.
+  function refitCamera() {
+    if (state.camAnim?.kind === 'intro') {
+      const to = defaultSpherical();
+      state.camAnim.to.radius = to.radius;
+      state.camAnim.to.phi = to.phi;
+    } else if (!state.interacted && !state.camAnim && !state.drawerOpen) placeCamera(defaultSpherical());
   }
   function defaultSpherical() {
     return new THREE.Spherical(fitDistance(), state.portrait ? 0.98 : 1.2, DEFAULT_THETA);
@@ -1200,11 +1221,8 @@ function startSaturn() {
         else if (body.zone === 'belt') setBeltOrbit(body);
       }
     }
-    if (state.camAnim?.kind === 'intro') {
-      const to = defaultSpherical();
-      state.camAnim.to.radius = to.radius;
-      state.camAnim.to.phi = to.phi;
-    } else if (!state.interacted && !state.camAnim) placeCamera(defaultSpherical());
+    if (state.camAnim?.kind === 'intro') refitCamera();
+    else if (!state.interacted && !state.camAnim) placeCamera(defaultSpherical());
     else if (!state.camAnim) {
       const current = currentSpherical();
       current.radius = clamp(current.radius, controls.minDistance, controls.maxDistance);
@@ -1326,10 +1344,14 @@ function startSaturn() {
     // Con el panel abierto en pantallas anchas, el borde útil termina donde empieza el panel.
     const right = !narrow && state.drawerOpen ? state.width - 18 - Math.min(400, state.width - 28) - margin : state.width - margin;
     let farLabels = 0;
+    // Con pocas cartas lejanas se nombran todas (si caben); con muchas, solo las más grandes en pantalla.
+    let farVisible = 0;
+    for (const item of visibleBodies) if (item.body.far) farVisible++;
+    const fewFar = farVisible <= 8;
     for (const item of visibleBodies) {
       const far = item.body.far;
       const priority = item.body.selected || item.body.unread;
-      if (far && !priority && (item.pxRadius < 9 || farLabels >= 6)) {
+      if (far && !priority && ((!fewFar && item.pxRadius < 9) || farLabels >= 6)) {
         if (item.body.lastStyle.labelHidden !== true) {
           item.body.el.toggleAttribute('data-label-hidden', true);
           item.body.lastStyle.labelHidden = true;
