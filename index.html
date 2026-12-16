@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=saturno-3d-11">
+  <link rel="stylesheet" href="styles.css?v=saturno-3d-12">
   <script type="importmap">
     {
       "imports": {
@@ -108,6 +108,7 @@
             <div class="field"><label for="cardImage">Foto o imagen · opcional</label><input id="cardImage" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"><label class="file-pick" id="cardImagePick" for="cardImage"><span class="file-pick-button" id="cardImageButton">Elegir foto</span><span class="file-pick-name" id="cardImageName">Ninguna foto elegida</span></label><img class="image-preview" id="imagePreview" alt="Vista previa de la imagen" hidden><label class="check-row" id="removeImageRow" hidden><input type="checkbox" id="removeImage"> Quitar la foto actual</label></div>
             <div class="field"><label for="color">Color</label><input id="color" type="color" value="#d9b38c"></div>
           </div>
+          <div class="field sign-field" id="signField"><label for="signName">Firmas como · tu nombre en todas tus cartas</label><input id="signName" maxlength="40" autocomplete="nickname" placeholder="Ej. Valeria"></div>
           <div class="field-row admin-fields" id="adminFields" hidden>
             <div class="field"><label for="placeZone">Espacio en el cielo</label><select id="placeZone"><option value="auto">Automático</option><option value="near">Cerca de Saturno</option><option value="belt">Cinturón de cartas</option><option value="constellation">Constelaciones</option></select></div>
             <div class="field"><label for="cardDate">Fecha de la carta</label><input id="cardDate" type="date"></div>
@@ -176,9 +177,9 @@
 
   <noscript><div class="noscript">Esta página necesita JavaScript para mostrar el cielo y las cartas.</div></noscript>
 
-  <script src="app.js?v=saturno-3d-11"></script>
-  <script type="module" src="saturn3d.js?v=saturno-3d-11"></script>
+  <script src="app.js?v=saturno-3d-12"></script>
+  <script type="module" src="saturn3d.js?v=saturno-3d-12"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=saturno-3d-11"></script>
+  <script src="auth.js?v=saturno-3d-12"></script>
 </body>
 </html>

@@ -196,7 +196,28 @@
      solo, sin pegar nada en Supabase, y le llega a la otra cuenta en tiempo real. Estas filas nunca
      se muestran como cartas. */
   const PLACE_TAG = 'orbita:lugar';
+  const PROFILE_TAG = 'orbita:perfil';
   let placeRows = new Map(); // id de la carta -> { rowId, placement }
+  let profileRows = new Map(); // id de la cuenta -> { rowId, name, row }
+  let profileTried = null; // cuenta a la que ya se le creó su nombre en esta visita
+
+  // Nombre con el que firma cada cuenta la primera vez (después cada quien lo cambia al escribir).
+  const KNOWN_NAMES = { 'samuelt5387@gmail.com': 'Samuel', 'perezmartinezvaleria068@gmail.com': 'Valeria' };
+  function defaultName(email) {
+    const address = String(email || '').toLowerCase();
+    if (KNOWN_NAMES[address]) return KNOWN_NAMES[address];
+    const word = address.split('@')[0].replace(/[\d._+-]+/g, ' ').trim().split(/\s+/)[0] || 'Alguien';
+    return (word.charAt(0).toUpperCase() + word.slice(1)).slice(0, 40);
+  }
+  const cleanName = (value) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+  function parseProfileRow(row) {
+    try {
+      const name = cleanName(JSON.parse(row.note)?.name);
+      if (name) return name;
+    } catch { /* fila dañada: se ignora */ }
+    return null;
+  }
 
   function parsePlaceRow(row) {
     try {
@@ -213,7 +234,23 @@
     const cards = [];
     const places = new Map();
     const stale = [];
+    const names = new Map();
+    const staleOwn = [];
     for (const row of rows) {
+      if (row.tag === PROFILE_TAG) {
+        // Nombre de la cuenta que escribió la fila (las reglas solo dejan crear filas a nombre propio).
+        const name = parseProfileRow(row);
+        const key = String(row.author_id);
+        const previous = names.get(key);
+        if (!name) { staleOwn.push(row); continue; }
+        if (!previous) names.set(key, { rowId: row.id, name, row });
+        else {
+          const newer = String(row.updated_at || '') > String(previous.row.updated_at || '');
+          staleOwn.push(newer ? previous.row : row);
+          if (newer) names.set(key, { rowId: row.id, name, row });
+        }
+        continue;
+      }
       if (row.tag !== PLACE_TAG) { cards.push(row); continue; }
       const parsed = parsePlaceRow(row);
       if (!parsed) { stale.push(row); continue; }
@@ -230,8 +267,17 @@
     for (const [cardId, entry] of places) {
       if (!ids.has(cardId)) { stale.push(entry.row); places.delete(cardId); }
     }
-    for (const card of cards) card.placement = places.get(String(card.id))?.placement || null;
+    for (const card of cards) {
+      card.placement = places.get(String(card.id))?.placement || null;
+      card.author_name = names.get(String(card.author_id))?.name || null;
+    }
     placeRows = places;
+    profileRows = names;
+    ui.setProfile?.(names.get(String(user?.id))?.name || null);
+    // Cada cuenta limpia sus propios nombres repetidos.
+    staleOwn.forEach((row) => {
+      if (row.author_id === user?.id) client.from('orbit_cards').delete().eq('id', row.id).then(() => {}, () => {});
+    });
     // La cuenta administradora limpia ajustes viejos (de cartas que ya no existen).
     if (role === 'admin' && stale.length) {
       stale.forEach((row) => {
@@ -271,6 +317,41 @@
     placeRows.set(key, { rowId: data.id, placement, row: { id: data.id, author_id: user.id } });
   }
 
+  async function saveName(value) {
+    const name = cleanName(value);
+    if (!name) throw new Error('Escribe tu nombre para firmar tus cartas.');
+    const key = String(user.id);
+    const existing = profileRows.get(key);
+    const note = JSON.stringify({ name });
+    if (existing) {
+      const { data, error } = await client.from('orbit_cards').update({ note, updated_at: new Date().toISOString() }).eq('id', existing.rowId).select('id');
+      if (error) throw new Error(friendly(error, 'No se pudo guardar tu nombre.'));
+      if (data?.length) { profileRows.set(key, { ...existing, name }); return; }
+    }
+    const { data, error } = await client.from('orbit_cards').insert({
+      author_id: user.id,
+      name: 'Perfil',
+      note,
+      tag: PROFILE_TAG,
+      color: '#000000',
+      body_type: 'star',
+      image_path: null,
+    }).select('id').single();
+    if (error) throw new Error(friendly(error, 'No se pudo guardar tu nombre.'));
+    profileRows.set(key, { rowId: data.id, name, row: { id: data.id, author_id: user.id } });
+  }
+
+  // La primera vez que una cuenta entra, se guarda su nombre para que la otra persona lo vea en sus cartas.
+  async function ensureProfile() {
+    if (!user || !role || profileTried === user.id || profileRows.has(String(user.id))) return;
+    if (new URLSearchParams(location.search).has('ejemplo')) return; // la vista de ejemplo no guarda nada
+    profileTried = user.id;
+    try {
+      await saveName(defaultName(user.email));
+      await reload();
+    } catch { /* se intentará en la próxima visita */ }
+  }
+
   /* ---------- Cartas ---------- */
   function reload() {
     if (!user) return Promise.resolve();
@@ -288,7 +369,10 @@
         if (!data || data.length < PAGE) break;
       }
       const cards = await withImages(splitPlaceRows(rows));
-      if (seq === loadSeq && user) ui.setCards(cards);
+      if (seq === loadSeq && user) {
+        ui.setCards(cards);
+        if (!profileRows.has(String(user.id))) setTimeout(ensureProfile, 0);
+      }
     })();
     latestLoad = run;
     // Si llega una carga más nueva, espera a esa para que la lista quede al día.
@@ -351,6 +435,13 @@
     if (role === 'admin') await savePlacement(card.id, null).catch(() => {});
     try { await reload(); } catch { scheduleReload(1000); }
     ui.setStatus('CARTA RETIRADA DEL CIELO', 'ok');
+  };
+
+  // Nombre con el que firma la cuenta (aparece en todas sus cartas, para las dos).
+  ui.handlers.setName = async (value) => {
+    if (!user || !role) return;
+    await saveName(value);
+    try { await reload(); } catch { scheduleReload(1000); }
   };
 
   // Herramientas de administración: lugar y fecha de una carta, y cuentas.

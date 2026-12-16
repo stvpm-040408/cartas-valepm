@@ -10,6 +10,7 @@
     cards: [],
     selected: -1,
     user: null,
+    myName: null,
     role: null,
     loaded: false,
     composing: null, // 'new' | 'edit' | null
@@ -308,6 +309,8 @@
   function ownerText(card) {
     if (card.demo) return 'Carta de ejemplo';
     const isOwner = card.author_id === state.user?.id;
+    const name = card.author_name || (isOwner ? state.myName : '');
+    if (name) return `Escrita por ${name}${isOwner ? ' (tú)' : ''}`;
     if (isOwner) return 'Tu carta';
     return state.role === 'admin' ? 'Carta de ella' : 'Carta de Samuel';
   }
@@ -551,6 +554,10 @@
       updateNoteCount();
     }
     updateFileName();
+    // La firma solo aparece al escribir una carta propia.
+    const signs = !card || card.author_id === state.user?.id;
+    $('signField').hidden = !signs;
+    $('signName').value = signs ? (state.myName || '') : '';
     const admin = state.role === 'admin';
     $('adminFields').hidden = !admin;
     if (admin) {
@@ -607,9 +614,22 @@
         if (when) content.created_at = when;
       }
     }
+    const signName = $('signField').hidden ? '' : $('signName').value.replace(/\s+/g, ' ').trim();
+    if (!$('signField').hidden && !signName && !state.myName) {
+      say('actionMessage', 'Escribe tu nombre para firmar la carta.', true);
+      return;
+    }
     setBusy(true);
     say('actionMessage', mode === 'new' ? 'Guardando tu carta en la órbita…' : 'Guardando los cambios…');
     try {
+      if (signName && signName !== state.myName) {
+        try {
+          await handlers.setName(signName);
+          state.myName = signName.slice(0, 40);
+        } catch (error) {
+          toast(error?.message || 'No se pudo guardar tu nombre; la carta se guarda igual.');
+        }
+      }
       const id = mode === 'new'
         ? await handlers.create(content, file)
         : await handlers.update(editing, content, { file, removeImage });
@@ -1018,6 +1038,20 @@
     renderBodies();
   }
 
+  function syncAccountName() {
+    const email = state.user?.email || '';
+    $('signedEmail').textContent = state.myName || email;
+    $('signedEmail').title = state.myName ? `${state.myName} · ${email}` : email;
+  }
+
+  // Nombre con el que firma esta cuenta.
+  function setProfile(name) {
+    const next = name || null;
+    if (next === state.myName) return;
+    state.myName = next;
+    syncAccountName();
+  }
+
   function setSession(session) {
     const previousUser = state.user?.id;
     state.user = session?.user || null;
@@ -1025,7 +1059,8 @@
     if (state.user?.id !== previousUser) loadSeen();
     const signedIn = !!state.user;
     document.body.classList.toggle('signed-in', signedIn);
-    $('signedEmail').textContent = state.user?.email || '';
+    if (state.user?.id !== previousUser) state.myName = null;
+    syncAccountName();
     $('roleLabel').textContent = state.role === 'admin' ? 'ADMINISTRACIÓN' : signedIn ? 'CUENTA COMPARTIDA' : '';
     $('partnerPreview').hidden = state.role !== 'admin';
     $('openAdmin').hidden = state.role !== 'admin';
@@ -1227,6 +1262,7 @@
     handlers,
     setCards,
     setSession,
+    setProfile,
     setStatus,
     toast,
     attachRenderer,
