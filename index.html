@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="styles.css?v=saturno-3d-13">
+  <link rel="stylesheet" href="styles.css?v=saturno-3d-14">
   <script type="importmap">
     {
       "imports": {
@@ -90,6 +90,7 @@
           </div>
           <h2 class="detail-title" id="viewName"></h2>
           <img class="detail-image" id="cardArtwork" alt="Imagen de la carta" hidden>
+          <video class="detail-image detail-video" id="cardVideo" controls playsinline preload="metadata" hidden></video>
           <p class="detail-note" id="viewNote"></p>
           <div class="letter-rule" aria-hidden="true"><span>✦</span></div>
           <div class="detail-meta"><span class="pill" id="viewTag">Recuerdo</span></div>
@@ -105,7 +106,7 @@
           <div class="field"><span class="field-label">¿Qué cuerpo celeste será?</span><div class="body-types" role="group" aria-label="Tipo de cuerpo celeste"><button class="type-choice active" type="button" data-body-type="moon" aria-pressed="true"><span class="glyph-moon" aria-hidden="true"></span> Una luna</button><button class="type-choice" type="button" data-body-type="star" aria-pressed="false">✦ Una estrella</button></div><input id="bodyType" type="hidden" value="moon"></div>
           <div class="field"><label for="tag">Nombre de la luna o estrella</label><input id="tag" maxlength="24" autocomplete="off" placeholder="Ej. Nuestra luna"></div>
           <div class="field-row">
-            <div class="field"><label for="cardImage">Foto o imagen · opcional</label><input id="cardImage" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif"><label class="file-pick" id="cardImagePick" for="cardImage"><span class="file-pick-button" id="cardImageButton">Elegir foto</span><span class="file-pick-name" id="cardImageName">Ninguna foto elegida</span></label><img class="image-preview" id="imagePreview" alt="Vista previa de la imagen" hidden><label class="check-row" id="removeImageRow" hidden><input type="checkbox" id="removeImage"> Quitar la foto actual</label></div>
+            <div class="field"><label for="cardImage">Foto o video · opcional</label><input id="cardImage" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm"><label class="file-pick" id="cardImagePick" for="cardImage"><span class="file-pick-button" id="cardImageButton">Elegir foto o video</span><span class="file-pick-name" id="cardImageName">Nada elegido</span></label><img class="image-preview" id="imagePreview" alt="Vista previa de la imagen" hidden><video class="image-preview" id="videoPreview" controls muted playsinline preload="metadata" hidden></video><small class="field-hint">Videos de hasta 50 MB (unos 30 segundos grabados con el celular).</small><label class="check-row" id="removeImageRow" hidden><input type="checkbox" id="removeImage"> Quitar la foto o el video actual</label></div>
             <div class="field"><label for="color">Color</label><input id="color" type="color" value="#d9b38c"></div>
           </div>
           <div class="field sign-field" id="signField"><label for="signName">Firmas como · tu nombre en todas tus cartas</label><input id="signName" maxlength="40" autocomplete="nickname" placeholder="Ej. Valeria"></div>
@@ -178,9 +179,9 @@
 
   <noscript><div class="noscript">Esta página necesita JavaScript para mostrar el cielo y las cartas.</div></noscript>
 
-  <script src="app.js?v=saturno-3d-13"></script>
-  <script type="module" src="saturn3d.js?v=saturno-3d-13"></script>
+  <script src="app.js?v=saturno-3d-14"></script>
+  <script type="module" src="saturn3d.js?v=saturno-3d-14"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0"></script>
-  <script src="auth.js?v=saturno-3d-13"></script>
+  <script src="auth.js?v=saturno-3d-14"></script>
 </body>
 </html>

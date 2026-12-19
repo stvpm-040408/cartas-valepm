@@ -1,6 +1,6 @@
 -- Extras OPCIONALES de administración para la Órbita de afecto.
 -- La app ya guarda sola el espacio y el lugar de cada carta; esto solo agrega:
--- la lista de cuentas (ver y quitar accesos), proteger las fechas y habilitar a Valeria.
+-- la lista de cuentas (ver y quitar accesos), proteger las fechas, habilitar a Valeria y activar los videos.
 -- Cómo usarlo: Supabase → SQL Editor → New query → pega TODO este archivo → Run.
 -- Se puede ejecutar más de una vez sin problema. No borra cartas ni cuentas.
 
@@ -100,5 +100,11 @@ update auth.users
 set email_confirmed_at = coalesce(email_confirmed_at, now())
 where lower(email) = 'perezmartinezvaleria068@gmail.com';
 
--- 4) Que la app reciba al instante los cambios nuevos.
+-- 4) Videos en las cartas: el almacenamiento acepta videos MP4, MOV (iPhone) y WebM de hasta 50 MB.
+update storage.buckets
+set file_size_limit = 52428800,
+    allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/quicktime','video/webm']
+where id = 'orbit-letters';
+
+-- 5) Que la app reciba al instante los cambios nuevos.
 notify pgrst, 'reload schema';

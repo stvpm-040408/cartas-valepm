@@ -289,6 +289,7 @@
   }
 
   function showView(view) {
+    if (view !== state.view) stopVideos();
     state.view = view;
     $('cardDetails').hidden = view !== 'details';
     $('cardComposer').hidden = view !== 'composer';
@@ -297,7 +298,12 @@
     $('cardPanel').setAttribute('aria-label', view === 'index' ? 'Índice de cartas' : view === 'admin' ? 'Panel de administración' : view === 'composer' ? 'Editor de carta' : 'Carta seleccionada');
   }
 
+  function stopVideos() {
+    ['cardVideo', 'videoPreview'].forEach((id) => { const video = $(id); if (video && !video.paused) video.pause(); });
+  }
+
   function closeDrawer() {
+    stopVideos();
     $('cardPanel').classList.remove('open');
     $('cardPanel').setAttribute('aria-hidden', 'true');
     document.body.classList.remove('drawer-open');
@@ -341,12 +347,26 @@
     $('permissionHint').textContent = permissionText(card);
     $('editSelected').hidden = !canEdit(card);
     const img = $('cardArtwork');
-    if (card.image_url) {
+    const video = $('cardVideo');
+    const showVideo = !!card.image_url && !!card.is_video;
+    const showImage = !!card.image_url && !card.is_video;
+    if (showImage) {
       if (img.getAttribute('src') !== card.image_url) img.src = card.image_url;
       img.hidden = false;
     } else {
       img.hidden = true;
       img.removeAttribute('src');
+    }
+    if (showVideo) {
+      if (video.getAttribute('src') !== card.image_url) { video.pause(); video.src = card.image_url; }
+      video.hidden = false;
+    } else if (video.getAttribute('src')) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      video.hidden = true;
+    } else {
+      video.hidden = true;
     }
   }
 
@@ -493,16 +513,27 @@
     });
   }
 
-  function setPreview(src) {
+  function setPreview(src, isVideo = false) {
     const preview = $('imagePreview');
-    if (src) {
+    const video = $('videoPreview');
+    if (src && !isVideo) {
       preview.src = src;
       preview.hidden = false;
     } else {
       preview.hidden = true;
       preview.removeAttribute('src');
     }
+    if (src && isVideo) {
+      if (video.getAttribute('src') !== src) video.src = src;
+      video.hidden = false;
+    } else {
+      video.pause();
+      if (video.getAttribute('src')) { video.removeAttribute('src'); video.load(); }
+      video.hidden = true;
+    }
   }
+  const isVideoFile = (file) => !!file && (String(file.type).startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(file.name || ''));
+  const MAX_VIDEO_MB = 50;
 
   function releasePreviewUrl() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -517,8 +548,9 @@
     const file = $('cardImage').files[0];
     const card = state.composing === 'edit' ? state.cards[state.selected] : null;
     const keeping = !!card?.image_path && !$('removeImage').checked;
-    $('cardImageName').textContent = file ? file.name : keeping ? 'Foto actual guardada' : 'Ninguna foto elegida';
-    $('cardImageButton').textContent = file || keeping ? 'Cambiar foto' : 'Elegir foto';
+    const kept = card?.is_video ? 'Video actual guardado' : 'Foto actual guardada';
+    $('cardImageName').textContent = file ? file.name : keeping ? kept : 'Nada elegido';
+    $('cardImageButton').textContent = file || keeping ? 'Cambiar foto o video' : 'Elegir foto o video';
     $('cardImagePick').classList.toggle('has-file', !!file);
   }
 
@@ -550,7 +582,7 @@
       $('color').value = safeColor(card.color);
       setBodyType(card.body_type);
       $('removeImageRow').hidden = !card.image_path;
-      setPreview(card.image_url || null);
+      setPreview(card.image_url || null, !!card.is_video);
       updateNoteCount();
     }
     updateFileName();
@@ -620,7 +652,9 @@
       return;
     }
     setBusy(true);
-    say('actionMessage', mode === 'new' ? 'Guardando tu carta en la órbita…' : 'Guardando los cambios…');
+    say('actionMessage', isVideoFile(file)
+      ? `Subiendo el video (${Math.max(1, Math.round(file.size / 1048576))} MB)… puede tardar un poco, no cierres la página.`
+      : mode === 'new' ? 'Guardando tu carta en la órbita…' : 'Guardando los cambios…');
     try {
       if (signName && signName !== state.myName) {
         try {
@@ -1151,13 +1185,17 @@
   $('cardImage').addEventListener('change', () => {
     releasePreviewUrl();
     const file = $('cardImage').files[0];
+    say('actionMessage', '');
     if (file) {
       previewUrl = URL.createObjectURL(file);
-      setPreview(previewUrl);
+      setPreview(previewUrl, isVideoFile(file));
       $('removeImage').checked = false;
+      if (isVideoFile(file) && file.size > MAX_VIDEO_MB * 1048576) {
+        say('actionMessage', `Ese video pesa ${(file.size / 1048576).toFixed(0)} MB y el máximo es ${MAX_VIDEO_MB} MB. Prueba con uno más corto.`, true);
+      }
     } else {
       const card = state.composing === 'edit' ? state.cards[state.selected] : null;
-      setPreview(card?.image_url || null);
+      setPreview(card?.image_url || null, !!card?.is_video);
     }
     updateFileName();
   });
@@ -1168,11 +1206,12 @@
       setPreview(null);
     } else {
       const card = state.cards[state.selected];
-      setPreview(card?.image_url || null);
+      setPreview(card?.image_url || null, !!card?.is_video);
     }
     updateFileName();
   });
   $('cardArtwork').addEventListener('error', () => { $('cardArtwork').hidden = true; });
+  $('cardVideo').addEventListener('error', () => { if ($('cardVideo').getAttribute('src')) $('cardVideo').hidden = true; });
 
   const closePreview = () => { $('partnerModal').hidden = true; };
   $('partnerPreview').addEventListener('click', () => {

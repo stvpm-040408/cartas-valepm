@@ -8,6 +8,11 @@
   const SIGNED_URL_SECONDS = 6 * 60 * 60;
   const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
   const MAX_INPUT_BYTES = 40 * 1024 * 1024;
+  // Videos: hasta 50 MB (el máximo por archivo del plan gratuito de Supabase).
+  const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+  const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
+  const VIDEO_BY_EXTENSION = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+  const isVideoPath = (path) => /\.(mp4|mov|webm)$/i.test(String(path || ''));
   const $ = (id) => document.getElementById(id);
   const ui = window.OrbitUI;
 
@@ -57,7 +62,7 @@
     if (text.includes('jwt expired') || text.includes('session') && text.includes('missing')) return 'Tu sesión expiró. Vuelve a iniciar sesión.';
     if ((text.includes('orbit_admin_members') || text.includes('orbit_revoke_partner')) && (text.includes('schema cache') || text.includes('could not find') || text.includes('does not exist'))) return SETUP_TEXT;
     if (text.includes('row-level security') || text.includes('permission denied')) return 'No tienes permiso para hacer eso.';
-    if (text.includes('payload too large') || text.includes('exceeded the maximum')) return 'La imagen es demasiado grande. Prueba con una de menos de 8 MB.';
+    if (text.includes('payload too large') || text.includes('exceeded the maximum')) return 'El archivo es demasiado grande. Prueba con una foto de menos de 8 MB o un video de menos de 50 MB.';
     if (text.includes('invalid email') || text.includes('unable to validate email')) return 'Escribe un correo válido.';
     return raw || fallback;
   }
@@ -163,8 +168,39 @@
     return file;
   }
 
+  // Tipo real del video (algunos celulares no lo dicen; se toma de la extensión).
+  function videoType(file) {
+    if (VIDEO_TYPES[file.type]) return file.type;
+    const extension = String(file.name || '').split('.').pop().toLowerCase();
+    if ((!file.type || file.type === 'application/octet-stream' || file.type.startsWith('video/')) && VIDEO_BY_EXTENSION[extension]) return VIDEO_BY_EXTENSION[extension];
+    return null;
+  }
+  const looksLikeVideo = (file) => !!file && (String(file.type).startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(String(file.name || '')));
+
+  function videoSetupText() {
+    return role === 'admin'
+      ? 'Para subir videos falta un ajuste en Supabase (se hace una sola vez). Mira las instrucciones que te dejé y vuelve a intentarlo.'
+      : 'Los videos todavía no están activados. Pídele a la persona administradora que los active.';
+  }
+
+  async function uploadVideo(file) {
+    const type = videoType(file);
+    if (!type) throw new Error('Ese formato de video no se puede subir. Usa un video MP4, MOV o WebM.');
+    if (file.size > MAX_VIDEO_BYTES) throw new Error(`Ese video pesa ${(file.size / 1048576).toFixed(0)} MB y el máximo es 50 MB. Prueba con uno más corto.`);
+    const path = `${user.id}/${newId()}.${VIDEO_TYPES[type]}`;
+    const { error } = await client.storage.from(BUCKET).upload(path, file, { upsert: false, contentType: type, cacheControl: '3600' });
+    if (error) {
+      const text = String(error.message || error.error || '').toLowerCase();
+      const status = String(error.statusCode || error.status || '');
+      if (text.includes('mime type') || text.includes('exceeded the maximum') || text.includes('payload too large') || status === '413' || status === '415') throw new Error(videoSetupText());
+      throw new Error(friendly(error, 'No se pudo subir el video.'));
+    }
+    return path;
+  }
+
   async function uploadImage(file) {
     if (!file) return null;
+    if (looksLikeVideo(file)) return uploadVideo(file);
     const ready = await prepareImage(file);
     const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[ready.type] || 'jpg';
     const path = `${user.id}/${newId()}.${extension}`;
@@ -195,7 +231,7 @@
         if (item?.signedUrl && item.path) signedUrls.set(item.path, { url: item.signedUrl, expires: now + SIGNED_URL_SECONDS * 1000 });
       });
     }
-    return cards.map((card) => ({ ...card, image_url: card.image_path ? signedUrls.get(card.image_path)?.url || '' : '' }));
+    return cards.map((card) => ({ ...card, image_url: card.image_path ? signedUrls.get(card.image_path)?.url || '' : '', is_video: isVideoPath(card.image_path) }));
   }
 
   /* ---------- Lugar de cada carta (elegido o movido por administración) ----------
